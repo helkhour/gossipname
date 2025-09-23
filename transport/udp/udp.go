@@ -69,8 +69,8 @@ type Socket struct {
 
 // Close implements transport.Socket. It returns an error if already closed.
 func (s *Socket) Close() error {
-	s.insMu.Lock()
-	defer s.insMu.Unlock()
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
 
 	if s.closed {
 		return xerrors.Errorf("close: already closed")
