@@ -54,21 +54,23 @@ func (n *UDP) CreateSocket(address string) (transport.ClosableSocket, error) {
 // - implements transport.Socket
 // - implements transport.ClosableSocket
 type Socket struct {
-	mu     sync.Mutex
-	conn   *net.UDPConn
-	addr   string
-	closed bool
+	conn *net.UDPConn
+	addr string
 
-	insMu sync.Mutex
+	// (thread-safe)
+	insMu  sync.Mutex
 	outsMu sync.Mutex
-	ins   []transport.Packet
-	outs  []transport.Packet
+	ins    []transport.Packet
+	outs   []transport.Packet
+
+	closed    bool
+	closeMu   sync.RWMutex
 }
 
 // Close implements transport.Socket. It returns an error if already closed.
 func (s *Socket) Close() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.insMu.Lock()
+	defer s.insMu.Unlock()
 
 	if s.closed {
 		return xerrors.Errorf("close: already closed")
@@ -83,52 +85,58 @@ func (s *Socket) Close() error {
 	return nil
 }
 
+
 // Send implements transport.Socket
-func (s *Socket) Send(dest string, pkt transport.Packet, timeout time.Duration) error {
-	if dest == "" {
-		return xerrors.Errorf("send: empty destination")
+func (s *Socket) Send(addr string, pkt transport.Packet, timeout time.Duration) error {
+	if addr == "" {
+		return xerrors.Errorf("send: empty destination address")
 	}
 
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
+	s.closeMu.RLock()
+	closed := s.closed
+	s.closeMu.RUnlock()
+	if closed {
 		return xerrors.Errorf("send: socket closed")
 	}
-	conn := s.conn
-	s.mu.Unlock()
 
-	raddr, err := net.ResolveUDPAddr("udp", dest)
+	raddr, err := net.ResolveUDPAddr("udp", addr)
 	if err != nil {
-		return xerrors.Errorf("send: resolve dest %q: %v", dest, err)
+		return xerrors.Errorf("send: resolve addr %q: %v", addr, err)
 	}
 
+	// Marshal once; reuse bytes for tracing.
 	buf, err := pkt.Marshal()
 	if err != nil {
 		return xerrors.Errorf("send: marshal packet: %v", err)
 	}
 
-	// IMPORTANT: if timeout == 0, clear the deadline (block as needed)
+	// Set write deadline if requested.
 	if timeout > 0 {
-		if err := conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
+		if err := s.conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
 			return xerrors.Errorf("send: set write deadline: %v", err)
 		}
 	} else {
-		if err := conn.SetWriteDeadline(time.Time{}); err != nil {
+		// Clear deadline (block indefinitely).
+		if err := s.conn.SetWriteDeadline(time.Time{}); err != nil {
 			return xerrors.Errorf("send: clear write deadline: %v", err)
 		}
 	}
 
-	n, err := conn.WriteToUDP(buf, raddr)
-	if err != nil {
-		return xerrors.Errorf("send: write udp: %v", err)
-	}
-	if n != len(buf) {
-		return xerrors.Errorf("send: short write: wrote %d of %d", n, len(buf))
+	if _, err := s.conn.WriteToUDP(buf, raddr); err != nil {
+		var ne net.Error
+		if errors.As(err, &ne) && ne.Timeout() {
+			return transport.TimeoutError(0)
+		}
+		return xerrors.Errorf("send: write to %q: %v", addr, err)
 	}
 
-	s.outsMu.Lock()
-	s.outs = appendPacketWithLimit(s.outs, pkt, traceLimit)
-	s.outsMu.Unlock()
+	// Deep copy into outs trace using the on-the-wire bytes.
+	var cp transport.Packet
+	if err := cp.Unmarshal(buf); err == nil {
+		s.outsMu.Lock()
+		s.outs = appendPacketWithLimit(s.outs, cp, traceLimit)
+		s.outsMu.Unlock()
+	}
 
 	return nil
 }
@@ -139,55 +147,54 @@ func (s *Socket) Send(dest string, pkt transport.Packet, timeout time.Duration) 
 func (s *Socket) Recv(timeout time.Duration) (transport.Packet, error) {
 	var zero transport.Packet
 
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
+	s.closeMu.RLock()
+	closed := s.closed
+	s.closeMu.RUnlock()
+	if closed {
 		return zero, xerrors.Errorf("recv: socket closed")
 	}
-	conn := s.conn
-	s.mu.Unlock()
 
-	// if timeout == 0, clear deadline (block)
+	// Configure read deadline based on timeout.
 	if timeout > 0 {
-		if err := conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+		if err := s.conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
 			return zero, xerrors.Errorf("recv: set read deadline: %v", err)
 		}
 	} else {
-		if err := conn.SetReadDeadline(time.Time{}); err != nil {
+		if err := s.conn.SetReadDeadline(time.Time{}); err != nil {
 			return zero, xerrors.Errorf("recv: clear read deadline: %v", err)
 		}
 	}
 
 	buf := make([]byte, bufSize)
-	n, _, err := conn.ReadFromUDP(buf)
+	n, _, err := s.conn.ReadFromUDP(buf)
 	if err != nil {
-		// Translate net timeout to transport.TimeoutError(0) so upper layer can detect with errors.Is
 		var ne net.Error
 		if errors.As(err, &ne) && ne.Timeout() {
 			return zero, transport.TimeoutError(0)
 		}
-		return zero, xerrors.Errorf("recv: read udp: %v", err)
+		return zero, xerrors.Errorf("recv: read: %v", err)
 	}
-
+	// Unmarshal into the return value
 	var pkt transport.Packet
 	if err := pkt.Unmarshal(buf[:n]); err != nil {
 		return zero, xerrors.Errorf("recv: unmarshal packet: %v", err)
 	}
 
-	s.insMu.Lock()
-	s.ins = appendPacketWithLimit(s.ins, pkt, traceLimit)
-	s.insMu.Unlock()
+	// Deep copy into ins trace, freezing as-received state.
+	var cp transport.Packet
+	if err := cp.Unmarshal(buf[:n]); err == nil {
+		s.insMu.Lock()
+		s.ins = appendPacketWithLimit(s.ins, cp, traceLimit)
+		s.insMu.Unlock()
+	}
 
 	return pkt, nil
 }
-
 
 // GetAddress implements transport.Socket. It returns the address assigned. Can
 // be useful in the case one provided a :0 address, which makes the system use a
 // random free port.
 func (s *Socket) GetAddress() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	return s.addr
 }
 
