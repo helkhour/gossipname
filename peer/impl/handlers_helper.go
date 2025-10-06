@@ -1,0 +1,255 @@
+package impl
+
+import (
+	"golang.org/x/xerrors"
+	"go.dedis.ch/cs438/transport"
+	"go.dedis.ch/cs438/types"
+		
+	"time"
+    "github.com/rs/xid"
+	"math/rand"
+)
+
+func (n *node) processRumors(rumorsMsg *types.RumorsMessage, pkt transport.Packet) bool {
+	anyExpected := false
+
+	for _, rumor := range rumorsMsg.Rumors {
+		if !isExpectedRumor(n, rumor.Origin, rumor.Sequence) {
+			continue
+		}
+		anyExpected = true
+
+		// Routing update (Task 6) for NEW rumor only.
+		relay := pkt.Header.RelayedBy
+		if relay == "" {
+			relay = pkt.Header.Source
+		}
+		if rumor.Origin != "" && relay != "" {
+			n.SetRoutingEntry(rumor.Origin, relay)
+		}
+
+		// Update local status & process embedded message.
+		updateStatus(n, rumor.Origin, rumor.Sequence)
+
+		if rumor.Msg != nil {
+			newPkt := transport.Packet{
+				Header: pkt.Header,
+				Msg:    rumor.Msg,
+			}
+			_ = n.conf.MessageRegistry.ProcessPacket(newPkt)
+
+			// Store for anti-entropy catch-up.
+			putRumor(n, rumor.Origin, rumor.Sequence, rumor.Msg)
+		}
+	}
+
+	return anyExpected
+}
+
+
+func (n *node) sendAckToSource(pkt transport.Packet) error {
+	my := n.conf.Socket.GetAddress()
+	if my == "" || pkt.Header == nil || pkt.Header.Source == "" {
+		return nil
+	}
+
+	ackMsg := types.AckMessage{
+		AckedPacketID: pkt.Header.PacketID,
+		Status:        getStatus(n),
+	}
+	transpMsg, err := n.conf.MessageRegistry.MarshalMessage(&ackMsg)
+	if err != nil {
+		return xerrors.Errorf("rumors callback: failed to marshal ack: %v", err)
+	}
+
+	h := transport.Header{
+		PacketID:    xid.New().String(),
+		Timestamp:   time.Now().UnixNano(),
+		Source:      my,
+		RelayedBy:   my,
+		Destination: pkt.Header.Source,
+	}
+	ackPkt := transport.Packet{Header: &h, Msg: &transpMsg}
+
+	if err := n.conf.Socket.Send(pkt.Header.Source, ackPkt, sendTimeout); err != nil {
+		return xerrors.Errorf("rumors callback: failed to send ack: %v", err)
+	}
+	return nil
+}
+
+func (n *node) forwardRumorsToRandomNeighbor(rumors types.RumorsMessage, exclude string) {
+	my := n.conf.Socket.GetAddress()
+	if my == "" {
+		return
+	}
+
+	dst := n.randomNeighborExcept(exclude)
+	if dst == "" {
+		return
+	}
+
+	tmsg, err := n.conf.MessageRegistry.MarshalMessage(&rumors)
+	if err != nil {
+		plog.Warn().Msgf("forward: marshal rumors failed: %v", err)
+		return
+	}
+
+	h := transport.NewHeader(my, my, dst)
+	pkt := transport.Packet{Header: &h, Msg: &tmsg}
+	if err := n.conf.Socket.Send(dst, pkt, sendTimeout); err != nil {
+		plog.Warn().Msgf("forward: send to %s failed: %v", dst, err)
+	}
+}
+
+// processStatusFrom compares the remote status with ours and performs:
+// - Case 1: they are ahead somewhere -> send our status back (pull)
+// - Case 2: we are ahead -> send them missing rumors (push, per origin, increasing seq)
+// - Case 3: both directions -> do both
+// - Case 4: equal -> ContinueMongering with probability p to a random neighbor != sender
+func (n *node) processStatusFrom(sender string, remote types.StatusMessage) {
+	my := n.conf.Socket.GetAddress()
+	if my == "" {
+		return
+	}
+
+	weAhead, theyAhead := n.compareViews(remote)
+    local := getStatus(n)  
+	switch {
+	case weAhead && theyAhead:
+		// Case 3: both have new messages
+		n.sendStatusBack(sender)                 // tell them what we have
+		n.sendMissingRumorsTo(sender, remote,local)   // push what they miss
+	case weAhead && !theyAhead:
+		// Case 2: we have rumors they don't
+		n.sendMissingRumorsTo(sender, remote, local) 
+	case !weAhead && theyAhead:
+		// Case 1: they have rumors we don't
+		n.sendStatusBack(sender)
+	default:
+		// Case 4: equal views -> maybe continue-monger
+		n.maybeContinueMongering(sender)
+	}
+}
+
+
+func (n *node) compareViews(remote types.StatusMessage) (weAhead, theyAhead bool) {
+	local := getStatus(n)
+
+	// check if we have higher seq for any origin (weAhead)
+	for origin, lseq := range local {
+		if rseq, ok := remote[origin]; !ok || lseq > rseq {
+			weAhead = true
+			break
+		}
+	}
+
+	// check if they have higher seq for any origin (theyAhead)
+	if !theyAhead {
+		for origin, rseq := range remote {
+			if lseq, ok := local[origin]; !ok || rseq > lseq {
+				theyAhead = true
+				break
+			}
+		}
+	}
+
+	return weAhead, theyAhead
+}
+
+func (n *node) sendStatusBack(dst string) {
+	my := n.conf.Socket.GetAddress()
+	if my == "" || dst == "" {
+		return
+	}
+	status := getStatus(n)
+
+	tmsg, err := n.conf.MessageRegistry.MarshalMessage(&status)
+	if err != nil {
+		plog.Warn().Msgf("status-back: marshal failed: %v", err)
+		return
+	}
+
+	h := transport.NewHeader(my, my, dst)
+	p := transport.Packet{Header: &h, Msg: &tmsg}
+	_ = n.conf.Socket.Send(dst, p, sendTimeout)
+}
+
+func (n *node) maybeContinueMongering(sender string) {
+	if n.conf.ContinueMongering <= 0 {
+		return
+	}
+	if rand.Float64() > n.conf.ContinueMongering {
+		return
+	}
+	peer := n.randomNeighborExcept(sender)
+	if peer == "" {
+		return
+	}
+	n.sendStatusBack(peer)
+}
+
+func (n *node) sendMissingRumorsTo(dest string, local, remote types.StatusMessage) {
+	if dest == "" {
+		return
+	}
+	my := n.conf.Socket.GetAddress()
+	if my == "" {
+		return
+	}
+
+	// Push missing rumors per origin, in increasing sequence, each in a single RumorsMessage
+	for origin, myLast := range local {
+		theirLast := remote[origin]
+		if myLast <= theirLast {
+			continue
+		}
+
+		var toSend []types.Rumor
+		for s := theirLast + 1; s <= myLast; s++ {
+			if inner, ok := getRumor(n, origin, s); ok && inner != nil {
+				toSend = append(toSend, types.Rumor{
+					Origin:   origin,
+					Sequence: s,
+					Msg:      inner,
+				})
+			}
+		}
+		if len(toSend) == 0 {
+			continue
+		}
+
+		rm := types.RumorsMessage{Rumors: toSend}
+		tmsg, err := n.conf.MessageRegistry.MarshalMessage(&rm)
+		if err != nil {
+			plog.Warn().Msgf("sendMissingRumorsTo: marshal failed: %v", err)
+			continue
+		}
+
+		hdr := transport.NewHeader(my, my, dest)
+		pkt := transport.Packet{Header: &hdr, Msg: &tmsg}
+		// direct send to dest (no routing per spec)
+		_ = n.conf.Socket.Send(dest, pkt, sendTimeout)
+	}
+}
+
+// pick a random neighbor (rt[addr]==addr) excluding 'exclude'
+func (n *node) randomNeighborExcept(exclude string) string {
+	my := ""
+	if n.conf.Socket != nil {
+		my = n.conf.Socket.GetAddress()
+	}
+	rs := getRouteState(n)
+	rs.mu.RLock()
+	defer rs.mu.RUnlock()
+
+	var nbrs []string
+	for origin, relay := range rs.rt {
+		if origin == relay && origin != my && origin != exclude {
+			nbrs = append(nbrs, origin)
+		}
+	}
+	if len(nbrs) == 0 {
+		return ""
+	}
+	return nbrs[rand.Intn(len(nbrs))]
+}
