@@ -93,6 +93,66 @@ func getOnce(n *node) *sync.Once {
 	return o
 }
 
+func getSeqState(n *node) *seqState {
+        if v, ok := peerSeqs.Load(n); ok {
+                return v.(*seqState)
+        }
+        ss := &seqState{seq: 0}
+        if v, loaded := peerSeqs.LoadOrStore(n, ss); loaded {
+                return v.(*seqState)
+        }
+        return ss
+}
+
+func nextSequence(n *node) uint {
+        ss := getSeqState(n)
+        ss.mu.Lock()
+        defer ss.mu.Unlock()
+        ss.seq++
+        return ss.seq
+}
+
+func getStatusState(n *node) *statusState {
+        if v, ok := peerStatus.Load(n); ok {
+                return v.(*statusState)
+        }
+        st := &statusState{status: make(types.StatusMessage)}
+        if v, loaded := peerStatus.LoadOrStore(n, st); loaded {
+                return v.(*statusState)
+        }
+        return st
+}
+
+func updateStatus(n *node, origin string, seq uint) {
+        st := getStatusState(n)
+        st.mu.Lock()
+        defer st.mu.Unlock()
+        st.status[origin] = seq
+}
+
+func getStatus(n *node) types.StatusMessage {
+        st := getStatusState(n)
+        st.mu.Lock()
+        defer st.mu.Unlock()
+        statusCopy := make(types.StatusMessage, len(st.status))
+        for k, v := range st.status {
+                statusCopy[k] = v
+        }
+        return statusCopy
+}
+
+func getLastSequence(n *node, origin string) uint {
+        st := getStatusState(n)
+        st.mu.Lock()
+        defer st.mu.Unlock()
+        return st.status[origin]
+}
+
+func isExpectedRumor(n *node, origin string, seq uint) bool {
+        lastSeq := getLastSequence(n, origin)
+        return seq == lastSeq+1
+}
+
 // NewPeer creates a new peer. You can change the content and location of this
 // function but you MUST NOT change its signature and package location.
 func NewPeer(conf peer.Configuration) peer.Peer {
@@ -138,6 +198,8 @@ func (n *node) Start() error {
 
 	getOnce(n).Do(func() {
 		n.conf.MessageRegistry.RegisterMessageCallback(types.ChatMessage{}, n.execChatMessage)
+	    n.conf.MessageRegistry.RegisterMessageCallback(types.RumorsMessage{}, n.execRumorsMessage)
+
 	})
 
 	go n.recvLoop(stop, done)
@@ -295,6 +357,216 @@ func (n *node) Unicast(dest string, msg transport.Message) error {
 		return xerrors.Errorf("unicast: send via %q failed: %v", next, err)
 	}
 	return nil
+}
+
+// ---------- RumorsMessage callback ----------
+
+func (n *node) execRumorsMessage(m types.Message, pkt transport.Packet) error {
+        rumorsMsg, ok := m.(*types.RumorsMessage)
+        if !ok {
+                return xerrors.Errorf("rumors callback: wrong type: %T", m)
+        }
+
+        my := n.conf.Socket.GetAddress()
+        if my == "" {
+                return xerrors.Errorf("rumors callback: empty local address")
+        }
+
+        anyExpected := false
+
+        // loop over rumors
+        for _, rumor := range rumorsMsg.Rumors {
+                // is rumor expected ?
+                if !isExpectedRumor(n, rumor.Origin, rumor.Sequence) {
+                        continue
+                }
+
+                anyExpected = true
+
+                relay := pkt.Header.RelayedBy
+                if relay == "" {
+                        relay = pkt.Header.Source
+                }
+                if rumor.Origin != "" && relay != "" {
+                        n.SetRoutingEntry(rumor.Origin, relay)
+                }
+
+                updateStatus(n, rumor.Origin, rumor.Sequence)
+
+                if rumor.Msg != nil {
+                        newPkt := transport.Packet{
+                                Header: pkt.Header,
+                                Msg:    rumor.Msg,
+                        }
+                        _ = n.conf.MessageRegistry.ProcessPacket(newPkt)
+                }
+        }
+        // send ackmsg to source
+        if pkt.Header.Source != "" {
+                ackMsg := types.AckMessage{
+                        AckedPacketID: pkt.Header.PacketID,
+                        Status:        getStatus(n),
+                }
+
+                transpMsg, err := n.conf.MessageRegistry.MarshalMessage(&ackMsg)
+                if err != nil {
+                        return xerrors.Errorf("rumors callback: failed to marshal ack: %v", err)
+                }
+
+                //  ack packet
+                ackPkt := transport.Packet{
+                        Header: &transport.Header{
+                                Source:      my,
+                                Destination: pkt.Header.Source,
+                                PacketID:    xid.New().String(),
+                        },
+                        Msg: &transpMsg,
+                }
+
+                // Send ack back to source directly (no routing needed for acks)
+                if err := n.conf.Socket.Send(pkt.Header.Source, ackPkt, time.Second); err != nil {
+                        return xerrors.Errorf("rumors callback: failed to send ack: %v", err)
+                }
+        }
+
+        // If  rumor expected, forward to random neighb
+        if anyExpected {
+                rs := getRouteState(n)
+                rs.mu.RLock()
+                var neighbors []string
+                for origin, relay := range rs.rt {
+                        if origin == relay && origin != my && origin != pkt.Header.Source {
+                                neighbors = append(neighbors, origin)
+                        }
+                }
+                rs.mu.RUnlock()
+
+                if len(neighbors) > 0 {
+                        randomNeighbor := neighbors[rand.Intn(len(neighbors))]
+
+                        transpMsg, err := n.conf.MessageRegistry.MarshalMessage(rumorsMsg)
+                        if err != nil {
+                                plog.Warn().Msgf("Failed to marshal for forward: %v", err)
+                        } else {
+                                hdr := transport.NewHeader(my, my, randomNeighbor)
+                                forwardPkt := transport.Packet{
+                                        Header: &hdr,
+                                        Msg:    &transpMsg,
+                                }
+
+                                if err := n.conf.Socket.Send(randomNeighbor, forwardPkt, sendTimeout); err != nil {
+                                        plog.Warn().Msgf("Failed to forward to %q: %v", randomNeighbor, err)
+                                }
+                        }
+                }
+        }
+
+        return nil
+}
+
+// Broadcast implements peer.Messaging
+func (n *node) Broadcast(msg transport.Message) error {
+        if n.conf.Socket == nil {
+                return xerrors.Errorf("broadcast: nil socket")
+        }
+        if n.conf.MessageRegistry == nil {
+                return xerrors.Errorf("broadcast: nil message registry")
+        }
+
+        my := n.conf.Socket.GetAddress()
+        if my == "" {
+                return xerrors.Errorf("broadcast: empty local address")
+        }
+
+        // Get neighbors (routing entries where origin == relayAddr, excluding self)
+        rs := getRouteState(n)
+        rs.mu.RLock()
+        var neighbors []string
+        for origin, relay := range rs.rt {
+                if origin == relay && origin != my {
+                        neighbors = append(neighbors, origin)
+                }
+        }
+        rs.mu.RUnlock()
+
+        seq := nextSequence(n)
+        rumor := types.Rumor{
+                Origin:   my,
+                Sequence: seq,
+                Msg:      &msg,
+        }
+
+        rumorsMsg := types.RumorsMessage{
+                Rumors: []types.Rumor{rumor},
+        }
+
+        // Marshal the rumor message once
+        transpMsg, err := n.conf.MessageRegistry.MarshalMessage(&rumorsMsg)
+        if err != nil {
+                return xerrors.Errorf("broadcast: failed to marshal rumor: %v", err)
+        }
+
+        // Send to ALL neighbors
+        for _, neighbor := range neighbors {
+                hdr := transport.NewHeader(my, my, neighbor)
+                pkt := transport.Packet{
+                        Header: &hdr,
+                        Msg:    &transpMsg,
+                }
+
+                if err := n.conf.Socket.Send(neighbor, pkt, sendTimeout); err != nil {
+                        return xerrors.Errorf("broadcast: send to %q failed: %v", neighbor, err)
+                }
+        }
+
+        // Process message locally
+        header := transport.NewHeader(my, my, my)
+        localPkt := transport.Packet{
+                Header: &header,
+                Msg:    &msg,
+        }
+
+        if err := n.conf.MessageRegistry.ProcessPacket(localPkt); err != nil {
+                return xerrors.Errorf("broadcast: local processing failed: %v", err)
+        }
+
+        return nil
+}
+
+// Unicast implements peer.Messaging
+func (n *node) Unicast(dest string, msg transport.Message) error {
+        if dest == "" {
+                return xerrors.Errorf("unicast: empty destination")
+        }
+        if n.conf.Socket == nil {
+                return xerrors.Errorf("unicast: nil socket")
+        }
+
+        // Always using the currently bound address
+        my := n.conf.Socket.GetAddress()
+        if my == "" {
+                return xerrors.Errorf("unicast: empty local address")
+        }
+
+        next := nextHopFor(n, dest)
+        if next == "" {
+                return xerrors.Errorf("unicast: no route to destination %q", dest)
+        }
+
+        hdr := transport.NewHeader(
+                my,   // Source (bound listener address)
+                my,   // RelayedBy (first hop: sender is me)
+                dest, // Destination
+        )
+        pkt := transport.Packet{
+                Header: &hdr,
+                Msg:    &msg,
+        }
+
+        if err := n.conf.Socket.Send(next, pkt, sendTimeout); err != nil {
+                return xerrors.Errorf("unicast: send via %q failed: %v", next, err)
+        }
+        return nil
 }
 
 // AddPeer implements peer.Messaging
