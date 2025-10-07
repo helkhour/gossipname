@@ -15,7 +15,6 @@ func (n *node) Unicast(dest string, msg transport.Message) error {
                 return xerrors.Errorf("unicast: nil socket")
         }
 
-        // Always using the currently bound address
         my := n.conf.Socket.GetAddress()
         if my == "" {
                 return xerrors.Errorf("unicast: empty local address")
@@ -26,15 +25,8 @@ func (n *node) Unicast(dest string, msg transport.Message) error {
                 return xerrors.Errorf("unicast: no route to destination %q", dest)
         }
 
-        hdr := transport.NewHeader(
-                my,   // Source (bound listener address)
-                my,   // RelayedBy (first hop: sender is me)
-                dest, // Destination
-        )
-        pkt := transport.Packet{
-                Header: &hdr,
-                Msg:    &msg,
-        }
+        hdr := transport.NewHeader(my, my, dest)
+        pkt := transport.Packet{Header: &hdr, Msg: &msg}
 
         if err := n.conf.Socket.Send(next, pkt, sendTimeout); err != nil {
                 return xerrors.Errorf("unicast: send via %q failed: %v", next, err)
@@ -55,7 +47,6 @@ func (n *node) Broadcast(msg transport.Message) error {
 		return xerrors.Errorf("broadcast: empty local address")
 	}
 
-	// neighbors = routing entries where origin == relay and not self
 	rs := getRouteState(n)
 	rs.mu.RLock()
 	var neighbors []string
@@ -66,16 +57,19 @@ func (n *node) Broadcast(msg transport.Message) error {
 	}
 	rs.mu.RUnlock()
 
-	// Create rumor with next sequence number and record "sent" in status
 	seq := nextSequence(n)
 	updateStatus(n, my, seq)
 	
-	putRumor(n, my, seq, &msg)
 	rumor := types.Rumor{
 		Origin:   my,
 		Sequence: seq,
 		Msg:      &msg,
 	}
+	
+	putRumor(n, my, seq, &msg)
+	
+	updateStatus(n, my, seq)
+	
 	rumorsMsg := types.RumorsMessage{Rumors: []types.Rumor{rumor}}
 
 	// Start ack/retry manager; it will perform the FIRST send itself.

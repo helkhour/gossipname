@@ -118,10 +118,10 @@ func (n *node) processStatusFrom(sender string, remote types.StatusMessage) {
 	case weAhead && theyAhead:
 		// Case 3: both have new messages
 		n.sendStatusBack(sender)                 // tell them what we have
-		n.sendMissingRumorsTo(sender, remote,local)   // push what they miss
+		n.sendMissingRumorsTo(sender, local,remote)   // push what they miss
 	case weAhead && !theyAhead:
 		// Case 2: we have rumors they don't
-		n.sendMissingRumorsTo(sender, remote, local) 
+		n.sendMissingRumorsTo(sender, local,remote) 
 	case !weAhead && theyAhead:
 		// Case 1: they have rumors we don't
 		n.sendStatusBack(sender)

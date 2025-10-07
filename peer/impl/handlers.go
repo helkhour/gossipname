@@ -31,7 +31,7 @@ func (n *node) execRumorsMessage(m types.Message, pkt transport.Packet) error {
 	if !anyExpected {
 		return nil
 	}
-
+	
 	n.forwardRumorsToRandomNeighbor(*rumorsMsg, pkt.Header.Source)
 	return nil
 }
@@ -68,50 +68,47 @@ func (n *node) execStatusMessage(m types.Message, pkt transport.Packet) error {
 }
 
 func (n *node) execAckMessage(m types.Message, pkt transport.Packet) error {
-	am, ok := m.(*types.AckMessage)
-	if !ok {
-		return xerrors.Errorf("ack callback: wrong type: %T", m)
-	}
+    am, ok := m.(*types.AckMessage)
+    if !ok {
+        return xerrors.Errorf("ack callback: wrong type: %T", m)
+    }
 
-	// DSDV route refresh
-	if pkt.Header != nil {
-		relay := pkt.Header.RelayedBy
-		if relay == "" {
-			relay = pkt.Header.Source
-		}
-		if pkt.Header.Source != "" && relay != "" {
-			n.SetRoutingEntry(pkt.Header.Source, relay)
-		}
-	}
+    // DSDV keep-alive
+    if pkt.Header != nil {
+        relay := pkt.Header.RelayedBy
+        if relay == "" {
+            relay = pkt.Header.Source
+        }
+        if pkt.Header.Source != "" && relay != "" {
+            n.SetRoutingEntry(pkt.Header.Source, relay)
+        }
+    }
 
-	// 1) Stop waiting for this ack (Task 5)
-	if am.AckedPacketID != "" {
-		stopAckWait(n, am.AckedPacketID)
-	}
+    // Stop waiter for this PacketID
+    if am.AckedPacketID != "" {
+        stopAckWait(n, am.AckedPacketID)
+    }
 
-	// 2) Process the embedded Status via registry.ProcessPacket (Task 5)
-	my := n.conf.Socket.GetAddress()
-	if my == "" {
-		return xerrors.Errorf("ack callback: empty local address")
-	}
+    // Re-inject the embedded Status with the REMOTE as Source
+    if pkt.Header != nil {
+        my := n.conf.Socket.GetAddress()
+        statusCopy := am.Status
+        if tmsg, err := n.conf.MessageRegistry.MarshalMessage(&statusCopy); err == nil {
+            h := transport.Header{
+                PacketID:    xid.New().String(),
+                Timestamp:   time.Now().UnixNano(),
+                Source:      pkt.Header.Source,     // <- remote
+                RelayedBy:   pkt.Header.RelayedBy,  // keep it
+                Destination: my,
+            }
+            pp := transport.Packet{Header: &h, Msg: &tmsg}
+            _ = n.conf.MessageRegistry.ProcessPacket(pp)
+        }
+    }
 
-	statusCopy := am.Status
-	tmsg, err := n.conf.MessageRegistry.MarshalMessage(&statusCopy)
-	if err == nil {
-		// reflect the *remote* (pkt.Header.Source) as sender of this status
-		h := transport.Header{
-			PacketID:    xid.New().String(),
-			Timestamp:   time.Now().UnixNano(),
-			Source:      pkt.Header.Source,
-			RelayedBy:   pkt.Header.RelayedBy,
-			Destination: my,
-		}
-		pp := transport.Packet{Header: &h, Msg: &tmsg}
-		_ = n.conf.MessageRegistry.ProcessPacket(pp)
-	}
-
-	return nil
+    return nil
 }
+
 
 func (n *node) execEmptyMessage(m types.Message, pkt transport.Packet) error {
 	// Nothing special to do beyond keeping routes fresh
