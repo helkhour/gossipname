@@ -1,7 +1,20 @@
+// state.go
+//
+// This file manages peer state through sync.Map-backed registries:
+// - Routing tables
+// - Sequence counters
+// - Status vectors
+// - Stored rumors
+// - Ack waiters
+//
+// It provides concurrency-safe getters and setters to be used by handlers
+// and protocol helpers.
+
 package impl
 
 import (
 	"sync"
+	"time"
 	"go.dedis.ch/cs438/peer"
 	"go.dedis.ch/cs438/transport"
 	"go.dedis.ch/cs438/types"
@@ -28,58 +41,38 @@ type storeState struct{ mu sync.Mutex; store map[string]map[uint]*transport.Mess
 type ackWait struct{ stop chan struct{} }
 type ackState struct{ mu sync.Mutex; waits map[string]*ackWait }
 
-// getters & small helpersnextHopFor,
-// getSeqState/nextSequence, getStatusState/updateStatus/getStatus/getLastSequence,
-// isExpectedRumor, getStore/putRumor/getRumor, getAckState/registerAckWait/stopAckWait
-
 
 func getRouteState(n *node) *routeState {
-        if v, ok := peerRoutes.Load(n); ok {
-                return v.(*routeState)
-        }
+        if v, ok := peerRoutes.Load(n); ok {  return v.(*routeState) }
         rs := &routeState{rt: make(peer.RoutingTable)}
         if n.conf.Socket != nil {
                 if addr := n.conf.Socket.GetAddress(); addr != "" {
                         rs.rt[addr] = addr
                 }
         }
-        if v, loaded := peerRoutes.LoadOrStore(n, rs); loaded {
-                return v.(*routeState)
-        }
+        if v, loaded := peerRoutes.LoadOrStore(n, rs); loaded { return v.(*routeState)}
         return rs
 }
 
 func getRunState(n *node) *runState {
-        if v, ok := peerRun.Load(n); ok {
-                return v.(*runState)
-        }
+        if v, ok := peerRun.Load(n); ok { return v.(*runState) }
         rs := &runState{}
-        if v, loaded := peerRun.LoadOrStore(n, rs); loaded {
-                return v.(*runState)
-        }
+        if v, loaded := peerRun.LoadOrStore(n, rs); loaded { return v.(*runState) }
         return rs
 }
 
 
 func getOnce(n *node) *sync.Once {
-        if v, ok := peerOnce.Load(n); ok {
-                return v.(*sync.Once)
-        }
+        if v, ok := peerOnce.Load(n); ok { return v.(*sync.Once) }
         o := &sync.Once{}
-        if v, loaded := peerOnce.LoadOrStore(n, o); loaded {
-                return v.(*sync.Once)
-        }
+        if v, loaded := peerOnce.LoadOrStore(n, o); loaded { return v.(*sync.Once)}
         return o
 }
 
 func getSeqState(n *node) *seqState {
-        if v, ok := peerSeqs.Load(n); ok {
-                return v.(*seqState)
-        }
+        if v, ok := peerSeqs.Load(n); ok { return v.(*seqState) }
         ss := &seqState{seq: 0}
-        if v, loaded := peerSeqs.LoadOrStore(n, ss); loaded {
-                return v.(*seqState)
-        }
+        if v, loaded := peerSeqs.LoadOrStore(n, ss); loaded { return v.(*seqState)}
         return ss
 }
 
@@ -100,13 +93,9 @@ func getLastSequence(n *node, origin string) uint {
 
 
 func getStatusState(n *node) *statusState {
-        if v, ok := peerStatus.Load(n); ok {
-                return v.(*statusState)
-        }
+        if v, ok := peerStatus.Load(n); ok {  return v.(*statusState)}
         st := &statusState{status: make(types.StatusMessage)}
-        if v, loaded := peerStatus.LoadOrStore(n, st); loaded {
-                return v.(*statusState)
-        }
+        if v, loaded := peerStatus.LoadOrStore(n, st); loaded {return v.(*statusState)}
         return st
 }
 
@@ -115,9 +104,7 @@ func getStatus(n *node) types.StatusMessage {
         st.mu.Lock()
         defer st.mu.Unlock()
         statusCopy := make(types.StatusMessage, len(st.status))
-        for k, v := range st.status {
-                statusCopy[k] = v
-        }
+        for k, v := range st.status {statusCopy[k] = v}
         return statusCopy
 }
 
@@ -137,13 +124,9 @@ func nextHopFor(n *node, dest string) string {
 
 
 func getStore(n *node) *storeState {
-	if v, ok := peerStore.Load(n); ok {
-		return v.(*storeState)
-	}
+	if v, ok := peerStore.Load(n); ok { return v.(*storeState)}
 	ss := &storeState{store: make(map[string]map[uint]*transport.Message)}
-	if v, loaded := peerStore.LoadOrStore(n, ss); loaded {
-		return v.(*storeState)
-	}
+	if v, loaded := peerStore.LoadOrStore(n, ss); loaded { return v.(*storeState) }
 	return ss
 }
 
@@ -170,21 +153,15 @@ func getRumor(n *node, origin string, seq uint) (*transport.Message, bool) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	m, ok := st.store[origin]
-	if !ok {
-		return nil, false
-	}
+	if !ok {return nil, false}
 	msg, ok := m[seq]
 	return msg, ok
 }
 
 func getAckState(n *node) *ackState {
-	if v, ok := peerAcks.Load(n); ok {
-		return v.(*ackState)
-	}
+	if v, ok := peerAcks.Load(n); ok {return v.(*ackState)}
 	as := &ackState{waits: make(map[string]*ackWait)}
-	if v, loaded := peerAcks.LoadOrStore(n, as); loaded {
-		return v.(*ackState)
-	}
+	if v, loaded := peerAcks.LoadOrStore(n, as); loaded {return v.(*ackState)}
 	return as
 }
 
@@ -204,5 +181,58 @@ func stopAckWait(n *node, pktID string) {
 	if aw, ok := as.waits[pktID]; ok {
 		close(aw.stop)
 		delete(as.waits, pktID)
+	}
+}
+
+
+func (n *node) manageRumorAckAndRetries(rm types.RumorsMessage, firstDest string) {
+	my := n.conf.Socket.GetAddress()
+	if my == "" {return}
+
+	timeout := n.conf.AckTimeout
+	if timeout < 0 {timeout = 0}
+
+	prev := firstDest
+	for {
+		// choose destination for this attempt
+		if prev == "" {
+			prev = n.randomNeighborExcept("")
+			if prev == "" {	return }
+		}
+
+		acked := n.sendRumorAndWaitAckOnce(my, rm, prev, timeout)
+		if acked { return}
+		// timed out: pick a different neighbor and retry
+		prev = n.randomNeighborExcept(prev)
+		if prev == "" { return }
+	}
+}
+
+func (n *node) sendRumorAndWaitAckOnce(
+    my string, rm types.RumorsMessage, dst string, timeout time.Duration,
+) bool {
+
+	tmsg, err := n.conf.MessageRegistry.MarshalMessage(&rm)
+	if err != nil {
+		plog.Warn().Msgf("ackmgr: marshal rumor failed")
+		return false
+	}
+	hdr := transport.NewHeader(my, my, dst)
+	pkt := transport.Packet{Header: &hdr, Msg: &tmsg}
+
+	aw := registerAckWait(n, pkt.Header.PacketID)
+	_ = n.conf.Socket.Send(dst, pkt, sendTimeout)
+
+	if timeout == 0 {
+		<-aw.stop
+		return true
+	}
+
+	select {
+	case <-aw.stop:
+		return true
+	case <-time.After(timeout):
+		stopAckWait(n, pkt.Header.PacketID)
+		return false
 	}
 }

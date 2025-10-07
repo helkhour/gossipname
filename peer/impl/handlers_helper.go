@@ -1,3 +1,14 @@
+// handlers_helper.go
+//
+// This file implements the gossip protocol mechanics used by the handlers:
+// - Processing rumors and updating local state
+// - Sending acknowledgements
+// - Forwarding rumors to random neighbors
+// - Reconciling status views (anti-entropy, missing rumors, continue-mongering)
+// - Random neighbor selection
+//
+// These functions are the "protocol engine" behind the lightweight handlers.
+
 package impl
 
 import (
@@ -14,28 +25,19 @@ func (n *node) processRumors(rumorsMsg *types.RumorsMessage, pkt transport.Packe
 	anyExpected := false
 
 	for _, rumor := range rumorsMsg.Rumors {
-		if !isExpectedRumor(n, rumor.Origin, rumor.Sequence) {
-			continue
-		}
+		if !isExpectedRumor(n, rumor.Origin, rumor.Sequence) {	continue }	
 		anyExpected = true
 
-		// Routing update (Task 6) for NEW rumor only.
+		// Routing update for NEW rumor only.
 		relay := pkt.Header.RelayedBy
-		if relay == "" {
-			relay = pkt.Header.Source
-		}
-		if rumor.Origin != "" && relay != "" {
-			n.SetRoutingEntry(rumor.Origin, relay)
-		}
+		if relay == "" {	relay = pkt.Header.Source }
+		if rumor.Origin != "" && relay != "" {n.SetRoutingEntry(rumor.Origin, relay)}
 
 		// Update local status & process embedded message.
 		updateStatus(n, rumor.Origin, rumor.Sequence)
 
 		if rumor.Msg != nil {
-			newPkt := transport.Packet{
-				Header: pkt.Header,
-				Msg:    rumor.Msg,
-			}
+			newPkt := transport.Packet{Header: pkt.Header, Msg: rumor.Msg}
 			_ = n.conf.MessageRegistry.ProcessPacket(newPkt)
 
 			// Store for anti-entropy catch-up.
@@ -49,18 +51,14 @@ func (n *node) processRumors(rumorsMsg *types.RumorsMessage, pkt transport.Packe
 
 func (n *node) sendAckToSource(pkt transport.Packet) error {
 	my := n.conf.Socket.GetAddress()
-	if my == "" || pkt.Header == nil || pkt.Header.Source == "" {
-		return nil
-	}
+	if my == "" || pkt.Header == nil || pkt.Header.Source == "" { return nil }
 
 	ackMsg := types.AckMessage{
 		AckedPacketID: pkt.Header.PacketID,
 		Status:        getStatus(n),
 	}
 	transpMsg, err := n.conf.MessageRegistry.MarshalMessage(&ackMsg)
-	if err != nil {
-		return xerrors.Errorf("rumors callback: failed to marshal ack: %v", err)
-	}
+	if err != nil {return xerrors.Errorf("rumors callback: failed to marshal ack")}
 
 	h := transport.Header{
 		PacketID:    xid.New().String(),
@@ -79,18 +77,14 @@ func (n *node) sendAckToSource(pkt transport.Packet) error {
 
 func (n *node) forwardRumorsToRandomNeighbor(rumors types.RumorsMessage, exclude string) {
 	my := n.conf.Socket.GetAddress()
-	if my == "" {
-		return
-	}
+	if my == "" { return }
 
 	dst := n.randomNeighborExcept(exclude)
-	if dst == "" {
-		return
-	}
+	if dst == "" { return }
 
 	tmsg, err := n.conf.MessageRegistry.MarshalMessage(&rumors)
 	if err != nil {
-		plog.Warn().Msgf("forward: marshal rumors failed: %v", err)
+		plog.Warn().Msgf("forward: marshal rumors failed")
 		return
 	}
 
@@ -108,9 +102,7 @@ func (n *node) forwardRumorsToRandomNeighbor(rumors types.RumorsMessage, exclude
 // - Case 4: equal -> ContinueMongering with probability p to a random neighbor != sender
 func (n *node) processStatusFrom(sender string, remote types.StatusMessage) {
 	my := n.conf.Socket.GetAddress()
-	if my == "" {
-		return
-	}
+	if my == "" { return }
 
 	weAhead, theyAhead := n.compareViews(remote)
     local := getStatus(n)  
@@ -175,34 +167,25 @@ func (n *node) sendStatusBack(dst string) {
 }
 
 func (n *node) maybeContinueMongering(sender string) {
-	if n.conf.ContinueMongering <= 0 {
-		return
-	}
-	if rand.Float64() > n.conf.ContinueMongering {
-		return
-	}
+	if n.conf.ContinueMongering <= 0 { return }
+	if rand.Float64() > n.conf.ContinueMongering { return }
+
 	peer := n.randomNeighborExcept(sender)
-	if peer == "" {
-		return
-	}
+	
+	if peer == "" { return }
+	
 	n.sendStatusBack(peer)
 }
 
 func (n *node) sendMissingRumorsTo(dest string, local, remote types.StatusMessage) {
-	if dest == "" {
-		return
-	}
+	if dest == "" { return }
 	my := n.conf.Socket.GetAddress()
-	if my == "" {
-		return
-	}
+	if my == "" { return }
 
 	// Push missing rumors per origin, in increasing sequence, each in a single RumorsMessage
 	for origin, myLast := range local {
 		theirLast := remote[origin]
-		if myLast <= theirLast {
-			continue
-		}
+		if myLast <= theirLast { continue }
 
 		var toSend []types.Rumor
 		for s := theirLast + 1; s <= myLast; s++ {
@@ -213,9 +196,6 @@ func (n *node) sendMissingRumorsTo(dest string, local, remote types.StatusMessag
 					Msg:      inner,
 				})
 			}
-		}
-		if len(toSend) == 0 {
-			continue
 		}
 
 		rm := types.RumorsMessage{Rumors: toSend}
@@ -248,8 +228,6 @@ func (n *node) randomNeighborExcept(exclude string) string {
 			nbrs = append(nbrs, origin)
 		}
 	}
-	if len(nbrs) == 0 {
-		return ""
-	}
+	if len(nbrs) == 0 { return "" }
 	return nbrs[rand.Intn(len(nbrs))]
 }

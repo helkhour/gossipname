@@ -4,48 +4,33 @@ import (
 	"golang.org/x/xerrors"
 	"go.dedis.ch/cs438/transport"
 	"go.dedis.ch/cs438/types"
-	"time"
 )
 
 func (n *node) Unicast(dest string, msg transport.Message) error {
-        if dest == "" {
-                return xerrors.Errorf("unicast: empty destination")
-        }
-        if n.conf.Socket == nil {
-                return xerrors.Errorf("unicast: nil socket")
-        }
+        if dest == "" { return xerrors.Errorf("unicast: empty destination") }
+        if n.conf.Socket == nil {  return xerrors.Errorf("unicast: nil socket")}
 
         my := n.conf.Socket.GetAddress()
-        if my == "" {
-                return xerrors.Errorf("unicast: empty local address")
-        }
+        if my == "" { return xerrors.Errorf("unicast: empty local address")}
 
         next := nextHopFor(n, dest)
-        if next == "" {
-                return xerrors.Errorf("unicast: no route to destination %q", dest)
-        }
+        if next == "" { return xerrors.Errorf("unicast: no route to destination ")}
 
         hdr := transport.NewHeader(my, my, dest)
         pkt := transport.Packet{Header: &hdr, Msg: &msg}
 
         if err := n.conf.Socket.Send(next, pkt, sendTimeout); err != nil {
-                return xerrors.Errorf("unicast: send via %q failed: %v", next, err)
+                return xerrors.Errorf("unicast: send via  socket failed")
         }
         return nil
 }
 
 func (n *node) Broadcast(msg transport.Message) error {
-	if n.conf.Socket == nil {
-		return xerrors.Errorf("broadcast: nil socket")
-	}
-	if n.conf.MessageRegistry == nil {
-		return xerrors.Errorf("broadcast: nil message registry")
-	}
+	if n.conf.Socket == nil { return xerrors.Errorf("broadcast: nil socket") }
+	if n.conf.MessageRegistry == nil { return xerrors.Errorf("broadcast: nil message registry") }
 
 	my := n.conf.Socket.GetAddress()
-	if my == "" {
-		return xerrors.Errorf("broadcast: empty local address")
-	}
+	if my == "" { return xerrors.Errorf("broadcast: empty local address") }
 
 	rs := getRouteState(n)
 	rs.mu.RLock()
@@ -59,13 +44,9 @@ func (n *node) Broadcast(msg transport.Message) error {
 
 	seq := nextSequence(n)
 	updateStatus(n, my, seq)
-	
-	rumor := types.Rumor{
-		Origin:   my,
-		Sequence: seq,
-		Msg:      &msg,
-	}
-	
+
+	rumor := types.Rumor{Origin: my, Sequence: seq, Msg: &msg}
+
 	putRumor(n, my, seq, &msg)
 	
 	updateStatus(n, my, seq)
@@ -85,69 +66,4 @@ func (n *node) Broadcast(msg transport.Message) error {
 	}
 
 	return nil
-}
-
-
-
-func (n *node) manageRumorAckAndRetries(rm types.RumorsMessage, firstDest string) {
-	my := n.conf.Socket.GetAddress()
-	if my == "" {
-		return
-	}
-
-	timeout := n.conf.AckTimeout
-	if timeout < 0 {
-		timeout = 0
-	}
-
-	prev := firstDest
-	for {
-		// choose destination for this attempt
-		if prev == "" {
-			prev = n.randomNeighborExcept("")
-			if prev == "" {
-				return
-			}
-		}
-
-		acked := n.sendRumorAndWaitAckOnce(my, rm, prev, timeout)
-		if acked {
-			return
-		}
-		// timed out: pick a different neighbor and retry
-		prev = n.randomNeighborExcept(prev)
-		if prev == "" {
-			return
-		}
-	}
-}
-
-func (n *node) sendRumorAndWaitAckOnce(
-    my string, rm types.RumorsMessage, dst string, timeout time.Duration,
-) bool {
-
-	tmsg, err := n.conf.MessageRegistry.MarshalMessage(&rm)
-	if err != nil {
-		plog.Warn().Msgf("ackmgr: marshal rumor failed: %v", err)
-		return false
-	}
-	hdr := transport.NewHeader(my, my, dst)
-	pkt := transport.Packet{Header: &hdr, Msg: &tmsg}
-
-	aw := registerAckWait(n, pkt.Header.PacketID)
-	_ = n.conf.Socket.Send(dst, pkt, sendTimeout)
-
-	if timeout == 0 {
-		// gosimple: use direct receive, no single-case select
-		<-aw.stop
-		return true
-	}
-
-	select {
-	case <-aw.stop:
-		return true
-	case <-time.After(timeout):
-		stopAckWait(n, pkt.Header.PacketID)
-		return false
-	}
 }

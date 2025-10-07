@@ -28,9 +28,7 @@ func (n *node) antiEntropyLoop(stop <-chan struct{}, interval time.Duration) {
 // Send a single heartbeat rumor immediately (EmptyMessage)
 func (n *node) sendHeartbeatOnce() {
 	my := n.conf.Socket.GetAddress()
-	if my == "" {
-		return
-	}
+	if my == "" { return }
 	// build EmptyMessage -> transport.Message
 	empty := types.EmptyMessage{}
 	tmsg, err := n.conf.MessageRegistry.MarshalMessage(&empty)
@@ -74,13 +72,9 @@ func (n *node) buildStatusSnapshot() types.StatusMessage {
 }
 
 func (n *node) sendStatusTo(dest string, status types.StatusMessage) {
-	if dest == "" {
-		return
-	}
+	if dest == "" {	return }
 	my := n.conf.Socket.GetAddress()
-	if my == "" {
-		return
-	}
+	if my == "" { return }
 
 	// Marshal and send directly (no routing per spec)
 	msg, err := n.conf.MessageRegistry.MarshalMessage(&status)
