@@ -127,3 +127,67 @@ func (n *node) execChatMessage(m types.Message, pkt transport.Packet) error {
 		Msg(chat.Message)
 	return nil
 }
+
+
+func (n *node) execDataReplyMessage(m types.Message, pkt transport.Packet) error {
+	drm, ok := m.(*types.DataReplyMessage)
+	if !ok { return xerrors.Errorf("data-reply: wrong type") }
+	if pkt.Header != nil {
+		relay := pkt.Header.RelayedBy
+		if relay == "" {
+			relay = pkt.Header.Source
+		}
+		if pkt.Header.Source != "" && relay != "" {
+			n.SetRoutingEntry(pkt.Header.Source, relay)
+		}
+	}
+
+	notifyDataWait(n, drm.RequestID, dataReply{Key: drm.Key, Value: drm.Value})
+	return nil
+}
+
+func (n *node) execDataRequestMessage(m types.Message, pkt transport.Packet) error {
+	drq, ok := m.(*types.DataRequestMessage)
+	if !ok {
+		return xerrors.Errorf("data-req: wrong type")
+	}
+
+	// routing touch (same style as other handlers)
+	if pkt.Header != nil {
+		relay := pkt.Header.RelayedBy
+		if relay == "" { relay = pkt.Header.Source }
+		if pkt.Header.Source != "" && relay != "" {
+			n.SetRoutingEntry(pkt.Header.Source, relay)
+		}
+	}
+
+	// Look up the value in local blob store; nil if absent
+	var val []byte
+	if n.conf.Storage != nil {
+		if blob := n.conf.Storage.GetDataBlobStore(); blob != nil {
+			val = blob.Get(drq.Key) // ONE return; nil means "not found"
+		}
+	}
+
+	reply := types.DataReplyMessage{
+		RequestID: drq.RequestID,
+		Key:       drq.Key,
+		Value:     val, // may be nil
+	}
+	tmsg, err := n.conf.MessageRegistry.MarshalMessage(&reply)
+	if err != nil {
+		return xerrors.Errorf("data-req: marshal reply failed: %v", err)
+	}
+
+	dst := ""
+	if pkt.Header != nil {
+		dst = pkt.Header.Source
+	}
+	if dst == "" {
+		return xerrors.Errorf("data-req: empty source")
+	}
+	if err := n.Unicast(dst, tmsg); err != nil {
+		return xerrors.Errorf("data-req: send reply failed: %v", err)
+	}
+	return nil
+}

@@ -10,4 +10,6 @@ func (n *node) registerCallbacks() {
 	n.conf.MessageRegistry.RegisterMessageCallback(types.AckMessage{},      n.execAckMessage)
 	n.conf.MessageRegistry.RegisterMessageCallback(types.EmptyMessage{},    n.execEmptyMessage)
 	n.conf.MessageRegistry.RegisterMessageCallback(types.PrivateMessage{},  n.execPrivateMessage)
+	n.conf.MessageRegistry.RegisterMessageCallback(types.DataReplyMessage{}, n.execDataReplyMessage)
+	n.conf.MessageRegistry.RegisterMessageCallback(types.DataRequestMessage{}, n.execDataRequestMessage)
 }
