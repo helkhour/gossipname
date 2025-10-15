@@ -31,6 +31,8 @@ var (
 	peerStatus sync.Map // map[*node]*statusState
 	peerStore  sync.Map // map[*node]*storeState
 	peerAcks   sync.Map // map[*node]*ackState
+	peerData   sync.Map // map[*node]*dataState
+	peerSearch sync.Map // map[*node]*searchState
 )
 
 type runState struct{ mu sync.Mutex; running bool }
@@ -40,6 +42,13 @@ type statusState struct{ mu sync.Mutex; status types.StatusMessage }
 type storeState struct{ mu sync.Mutex; store map[string]map[uint]*transport.Message }
 type ackWait struct{ stop chan struct{} }
 type ackState struct{ mu sync.Mutex; waits map[string]*ackWait }
+type dataState struct { mu  sync.Mutex; waits map[string]*dataWait } 
+type dataReply struct { Key   string; Value []byte }
+type dataWait struct{ ch chan dataReply }
+type searchReply struct { Files []types.FileInfo } // to shape to spec/types
+type searchWait struct{ ch chan searchReply }
+type searchState struct { mu sync.Mutex; waits map[string]*searchWait }
+
 
 
 func getRouteState(n *node) *routeState {
@@ -235,4 +244,50 @@ func (n *node) sendRumorAndWaitAckOnce(
 		stopAckWait(n, pkt.Header.PacketID)
 		return false
 	}
+}
+
+
+func getDataState(n *node) *dataState {
+    if v, ok := peerData.Load(n); ok { return v.(*dataState) }
+    ds := &dataState{waits: make(map[string]*dataWait)}
+    if v, loaded := peerData.LoadOrStore(n, ds); loaded { return v.(*dataState) }
+    return ds
+}
+func registerDataWait(n *node, reqID string) *dataWait {
+    ds := getDataState(n); ds.mu.Lock(); defer ds.mu.Unlock()
+    w := &dataWait{ch: make(chan dataReply, 1)}
+    ds.waits[reqID] = w
+    return w
+}
+func notifyDataWait(n *node, reqID string, dr dataReply) bool {
+    ds := getDataState(n); ds.mu.Lock(); defer ds.mu.Unlock()
+    if w, ok := ds.waits[reqID]; ok {
+        select { case w.ch <- dr: default: }
+        delete(ds.waits, reqID)
+        return true
+    }
+    return false
+}
+
+func getSearchState(n *node) *searchState {
+    if v, ok := peerSearch.Load(n); ok { return v.(*searchState) }
+    ss := &searchState{waits: make(map[string]*searchWait)}
+    if v, loaded := peerSearch.LoadOrStore(n, ss); loaded { return v.(*searchState) }
+    return ss
+}
+func registerSearchWait(n *node, reqID string) *searchWait {
+    ss := getSearchState(n); ss.mu.Lock(); defer ss.mu.Unlock()
+    w := &searchWait{ch: make(chan searchReply, 1)}
+    ss.waits[reqID] = w
+    return w
+}
+
+func notifySearchWait(n *node, reqID string, sr searchReply) bool {
+    ss := getSearchState(n); ss.mu.Lock(); defer ss.mu.Unlock()
+    if w, ok := ss.waits[reqID]; ok {
+        select { case w.ch <- sr: default: }
+        delete(ss.waits, reqID)
+        return true
+    }
+    return false
 }
