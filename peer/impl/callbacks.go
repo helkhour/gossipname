@@ -1,0 +1,13 @@
+package impl
+
+import "go.dedis.ch/cs438/types"
+
+// one place to register all message handlers
+func (n *node) registerCallbacks() {
+	n.conf.MessageRegistry.RegisterMessageCallback(types.ChatMessage{},    n.execChatMessage)
+	n.conf.MessageRegistry.RegisterMessageCallback(types.RumorsMessage{},  n.execRumorsMessage)
+	n.conf.MessageRegistry.RegisterMessageCallback(types.StatusMessage{},   n.execStatusMessage)
+	n.conf.MessageRegistry.RegisterMessageCallback(types.AckMessage{},      n.execAckMessage)
+	n.conf.MessageRegistry.RegisterMessageCallback(types.EmptyMessage{},    n.execEmptyMessage)
+	n.conf.MessageRegistry.RegisterMessageCallback(types.PrivateMessage{},  n.execPrivateMessage)
+}

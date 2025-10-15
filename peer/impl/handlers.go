@@ -1,0 +1,129 @@
+// handlers.go
+//
+// This file defines the entry points for handling incoming messages of each type
+// (Chat, Rumors, Status, Ack, Empty, Private).
+// Each handler performs minimal validation and delegates the core protocol logic
+// to helper functions in handlers_helper.go or state.go.
+
+
+package impl
+
+import (
+	"time"
+
+	"github.com/rs/xid"
+	"golang.org/x/xerrors"
+	"go.dedis.ch/cs438/transport"
+	"go.dedis.ch/cs438/types"
+)
+
+func (n *node) execRumorsMessage(m types.Message, pkt transport.Packet) error {
+	rumorsMsg, ok := m.(*types.RumorsMessage)
+	if !ok { return xerrors.Errorf("not a rumors message: ") }
+
+	my := n.conf.Socket.GetAddress()
+	if my == "" { return xerrors.Errorf("empty local address in rumors message") }
+
+	anyExpected := n.processRumors(rumorsMsg, pkt)
+
+	// we always ACK the rumors packet we just processed.
+	if err := n.sendAckToSource(pkt); err != nil { return err }
+	if !anyExpected { return nil }
+
+	n.forwardRumorsToRandomNeighbor(*rumorsMsg, pkt.Header.Source)
+	return nil
+}
+
+func (n *node) execStatusMessage(m types.Message, pkt transport.Packet) error {
+	// Handle both pointer and value cases defensively
+	var sm types.StatusMessage
+	
+	switch v := m.(type) {
+	case *types.StatusMessage:
+		if v == nil { return xerrors.Errorf("status message: nil status") }
+		sm = *v
+	case types.StatusMessage:
+		sm = v
+	default:
+		return xerrors.Errorf("status message: wrong type")
+	}
+
+	if pkt.Header != nil {
+		relay := pkt.Header.RelayedBy
+		if relay == "" { relay = pkt.Header.Source }
+		if pkt.Header.Source != "" && relay != "" { n.SetRoutingEntry(pkt.Header.Source, relay) }
+	}
+
+	// Compare views (ours vs remote) and act per spec
+	n.processStatusFrom(pkt.Header.Source, sm)
+	return nil
+}
+
+func (n *node) execAckMessage(m types.Message, pkt transport.Packet) error {
+    am, ok := m.(*types.AckMessage)
+    if !ok { return xerrors.Errorf("ack message: wrong type") }
+
+    if pkt.Header != nil {
+        relay := pkt.Header.RelayedBy
+        if relay == "" { relay = pkt.Header.Source }
+        if pkt.Header.Source != "" && relay != "" { n.SetRoutingEntry(pkt.Header.Source, relay) }
+    }
+
+    if am.AckedPacketID != "" { stopAckWait(n, am.AckedPacketID)}
+
+    if pkt.Header != nil {
+        my := n.conf.Socket.GetAddress()
+        statusCopy := am.Status
+        if tmsg, err := n.conf.MessageRegistry.MarshalMessage(&statusCopy); err == nil {
+            h := transport.Header{
+                PacketID:    xid.New().String(),
+                Timestamp:   time.Now().UnixNano(),
+                Source:      pkt.Header.Source,     
+                RelayedBy:   pkt.Header.RelayedBy,  
+                Destination: my,
+            }
+            pp := transport.Packet{Header: &h, Msg: &tmsg}
+            _ = n.conf.MessageRegistry.ProcessPacket(pp)
+        }
+    }
+
+    return nil
+}
+
+
+func (n *node) execEmptyMessage(m types.Message, pkt transport.Packet) error {
+	if pkt.Header != nil {
+		relay := pkt.Header.RelayedBy
+		if relay == "" { relay = pkt.Header.Source }
+		if pkt.Header.Source != "" && relay != "" { n.SetRoutingEntry(pkt.Header.Source, relay) }
+	}
+	return nil
+}
+
+func (n *node) execPrivateMessage(m types.Message, pkt transport.Packet) error {
+	pm, ok := m.(*types.PrivateMessage)
+	if !ok {return xerrors.Errorf("private message: wrong type")}
+
+	my := n.conf.Socket.GetAddress()
+	if my == "" { return xerrors.Errorf("private message: empty local address") }
+
+	// If I'm a recipient, process the embedded message via the registry
+	if pm.Recipients != nil {
+		if _, ok := pm.Recipients[my]; ok && pm.Msg != nil {
+			newPkt := transport.Packet{Header: pkt.Header, Msg: pm.Msg}
+			_ = n.conf.MessageRegistry.ProcessPacket(newPkt)
+		}
+	}
+	return nil
+}
+
+func (n *node) execChatMessage(m types.Message, pkt transport.Packet) error {
+	chat, ok := m.(*types.ChatMessage)
+	if !ok {return xerrors.Errorf("chat message: wrong type")}
+	plog.Info().
+		Str("from", pkt.Header.Source).
+		Str("to", pkt.Header.Destination).
+		Str("via", pkt.Header.RelayedBy).
+		Msg(chat.Message)
+	return nil
+}
