@@ -31,22 +31,36 @@ func (n *node) Upload(r io.Reader) (string, error) {
 
 	for {
 		buf := make([]byte, chunkSize)
-		nRead, readErr := io.ReadFull(br, buf)
-		
+		nRead, err := io.ReadFull(br, buf)
+
+		// EOF with nothing read: we're done (no new chunk)
+		if err == io.EOF && nRead == 0 {
+			break
+		}
+		// Any other non-nil error that's not the "last partial chunk" is fatal
+		if err != nil && err != io.ErrUnexpectedEOF {
+			return "", xerrors.Errorf("upload: read error: %w", err)
+		}
+		// Safety: if nothing was read, stop
+		if nRead == 0 {
+			break
+		}
+
 		chunk := buf[:nRead]
 		total += nRead
-		if total > 2*1024*1024 { // 2 MiB cap
+		if total > 2*1024*1024 {
 			return "", xerrors.Errorf("upload: file too large (%d bytes > 2MiB)", total)
 		}
 
 		sum := sha256.Sum256(chunk)
 		key := hex.EncodeToString(sum[:])
 
-		// NOTE: blob.Set returns no value in this codebase.
+		// Store chunk (no return value)
 		blob.Set(key, chunk)
-
 		chunkHashes = append(chunkHashes, key)
-		if readErr == io.ErrUnexpectedEOF {
+
+		// Last partial chunk: process it (above) then stop
+		if err == io.ErrUnexpectedEOF {
 			break
 		}
 	}
@@ -59,8 +73,6 @@ func (n *node) Upload(r io.Reader) (string, error) {
 	msum := sha256.Sum256([]byte(metafileValue))
 	metaKey := hex.EncodeToString(msum[:])
 
-	// Also no return value here.
 	blob.Set(metaKey, []byte(metafileValue))
-
 	return metaKey, nil
 }

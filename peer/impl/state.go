@@ -51,7 +51,8 @@ type searchReply struct { Files []types.FileInfo }
 type searchWait struct{ ch chan searchReply }
 type searchState struct { mu sync.Mutex; waits map[string]*searchWait }
 
-type catalogState struct { mu sync.Mutex; cat peer.Catalog }
+type catalogState struct { mu sync.RWMutex; cat peer.Catalog }
+
 
 // ============================================================================
 // Routing Table State
@@ -315,21 +316,30 @@ func getSearchState(n *node) *searchState {
 
 func registerSearchWait(n *node, reqID string) *searchWait {
     ss := getSearchState(n); ss.mu.Lock(); defer ss.mu.Unlock()
-    w := &searchWait{ch: make(chan searchReply, 1)}
+    w := &searchWait{ch: make(chan searchReply, 64)}
     ss.waits[reqID] = w
     return w
 }
 
 func notifySearchWait(n *node, reqID string, sr searchReply) bool {
-    ss := getSearchState(n); ss.mu.Lock(); defer ss.mu.Unlock()
-    if w, ok := ss.waits[reqID]; ok {
-        select { case w.ch <- sr: default: }
-        delete(ss.waits, reqID)
-        return true
-    }
-    return false
+    ss := getSearchState(n)
+    ss.mu.Lock()
+    w, ok := ss.waits[reqID]
+    ss.mu.Unlock()
+    if !ok { return false }
+
+    select { case w.ch <- sr: default: }
+    return true
 }
 
+func stopSearchWait(n *node, reqID string) {
+    ss := getSearchState(n)
+    ss.mu.Lock()
+    w, ok := ss.waits[reqID]
+    if ok { delete(ss.waits, reqID) }
+    ss.mu.Unlock()
+    if ok { close(w.ch) }
+}
 // ============================================================================
 // Catalog State
 // ============================================================================

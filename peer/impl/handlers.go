@@ -191,3 +191,45 @@ func (n *node) execDataRequestMessage(m types.Message, pkt transport.Packet) err
 	}
 	return nil
 }
+
+func (n *node) execSearchReplyMessage(m types.Message, pkt transport.Packet) error {
+	sr, ok := m.(*types.SearchReplyMessage)
+	if !ok {
+		return xerrors.Errorf("search-reply: wrong type")
+	}
+
+	if pkt.Header != nil {
+		relay := pkt.Header.RelayedBy
+		if relay == "" { relay = pkt.Header.Source }
+		if pkt.Header.Source != "" && relay != "" { n.SetRoutingEntry(pkt.Header.Source, relay) }
+	}
+
+	src := ""
+	if pkt.Header != nil {
+		src = pkt.Header.Source
+	}
+	if src == "" {
+		notifySearchWait(n, sr.RequestID, searchReply{Files: sr.Responses})
+		return nil
+	}
+
+	if n.conf.Storage != nil {
+		ns := n.conf.Storage.GetNamingStore()
+		for _, fi := range sr.Responses {
+			if ns != nil && fi.Name != "" && fi.Metahash != "" {
+				ns.Set(fi.Name, []byte(fi.Metahash))
+			}
+			if fi.Metahash != "" {
+				n.UpdateCatalog(fi.Metahash, src)
+			}
+			for _, ck := range fi.Chunks {
+				if len(ck) > 0 {
+					n.UpdateCatalog(string(ck), src)
+				}
+			}
+		}
+	}
+
+	notifySearchWait(n, sr.RequestID, searchReply{Files: sr.Responses})
+	return nil
+}
