@@ -28,8 +28,11 @@ var (
 	peerAcks    sync.Map // map[*node]*ackState
 	peerData    sync.Map // map[*node]*dataState
 	peerSearch  sync.Map // map[*node]*searchState
-    peerCatalog sync.Map // map[*node]*catalogState   
+        peerCatalog sync.Map // map[*node]*catalogState
+	peerSeenDRQ sync.Map // map[*node]*seenSet for DataRequest dedup
 )
+
+
 
 // ============================================================================
 // Internal state structures
@@ -47,11 +50,13 @@ type dataState struct { mu  sync.Mutex; waits map[string]*dataWait }
 type dataReply struct { Key string; Value []byte }
 type dataWait struct{ ch chan dataReply }
 
-type searchReply struct { Files []types.FileInfo }
+type searchReply struct { Responses []types.FileInfo }
 type searchWait struct{ ch chan searchReply }
 type searchState struct { mu sync.Mutex; waits map[string]*searchWait }
 
 type catalogState struct { mu sync.RWMutex; cat peer.Catalog }
+
+type drqSeen struct { mu sync.Mutex; seen map[string]struct{} }
 
 
 // ============================================================================
@@ -352,4 +357,21 @@ func getCatalogState(n *node) *catalogState {
         return v.(*catalogState)
     }
     return cs
+}
+
+
+func getDRQSeen(n *node) *drqSeen {
+    if v, ok := peerSeenDRQ.Load(n); ok { return v.(*drqSeen) }
+    s := &drqSeen{seen: make(map[string]struct{})}
+    if v, loaded := peerSeenDRQ.LoadOrStore(n, s); loaded { return v.(*drqSeen) }
+    return s
+}
+
+func markDRQIfNew(n *node, reqID, key string) bool {
+    s := getDRQSeen(n)
+    s.mu.Lock(); defer s.mu.Unlock()
+    k := reqID + "|" + key
+    if _, ok := s.seen[k]; ok { return false }
+    s.seen[k] = struct{}{}
+    return true
 }

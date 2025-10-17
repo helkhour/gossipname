@@ -13,4 +13,6 @@ func (n *node) registerCallbacks() {
 	n.conf.MessageRegistry.RegisterMessageCallback(types.DataReplyMessage{}, n.execDataReplyMessage)
 	n.conf.MessageRegistry.RegisterMessageCallback(types.DataRequestMessage{}, n.execDataRequestMessage)
 	n.conf.MessageRegistry.RegisterMessageCallback(types.SearchReplyMessage{},  n.execSearchReplyMessage)
+	n.conf.MessageRegistry.RegisterMessageCallback(types.SearchRequestMessage{}, n.execSearchRequestMessage)
+
 }

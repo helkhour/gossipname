@@ -15,10 +15,14 @@ import (
 	"golang.org/x/xerrors"
 	"go.dedis.ch/cs438/transport"
 	"go.dedis.ch/cs438/types"
+	"go.dedis.ch/cs438/peer"
 		
 	"time"
     "github.com/rs/xid"
 	"math/rand"
+	"regexp"
+	"strings"
+
 )
 
 func (n *node) processRumors(rumorsMsg *types.RumorsMessage, pkt transport.Packet) bool {
@@ -231,3 +235,87 @@ func (n *node) randomNeighborExcept(exclude string) string {
 	if len(nbrs) == 0 { return "" }
 	return nbrs[rand.Intn(len(nbrs))]
 }
+
+
+// --- Search helpers ---
+
+// searchLocalMatches returns FileInfo for names matching re AND whose metafile exists locally.
+// For each file, Chunks marks which chunks are present locally (non-nil) vs missing (nil).
+func (n *node) searchLocalMatches(re *regexp.Regexp) []types.FileInfo {
+    if n.conf.Storage == nil {
+        return nil
+    }
+    ns := n.conf.Storage.GetNamingStore()
+    blob := n.conf.Storage.GetDataBlobStore()
+    if ns == nil || blob == nil {
+        return nil
+    }
+
+    var out []types.FileInfo
+    ns.ForEach(func(name string, v []byte) bool {
+        if !re.MatchString(name) || len(v) == 0 {
+            return true
+        }
+        metahash := string(v)
+        meta := blob.Get(metahash)
+        if meta == nil {
+            return true // only include if metafile is local
+        }
+
+        // Build chunk presence vector
+        var chunks [][]byte
+        parts := strings.Split(string(meta), peer.MetafileSep)
+        for _, ck := range parts {
+            if ck == "" { continue }
+            if blob.Get(ck) != nil {
+                chunks = append(chunks, []byte(ck)) // present
+            } else {
+                chunks = append(chunks, nil)        // missing
+            }
+        }
+
+        out = append(out, types.FileInfo{
+            Name:     name,
+            Metahash: metahash,
+            Chunks:   chunks,
+        })
+        return true
+    })
+    return out
+}
+
+// forwardSearchRequest splits 'budget' across neighbors except 'sender' and forwards the request.
+func (n *node) forwardSearchRequest(srq types.SearchRequestMessage, sender string, budget int) {
+    if budget <= 0 { return }
+
+    nbrs := n.neighborsExcept(sender) // MUST be direct neighbors only (not learned routes)
+    if len(nbrs) == 0 { return }
+
+    // Shuffle for random split order
+    rand.Shuffle(len(nbrs), func(i, j int) { nbrs[i], nbrs[j] = nbrs[j], nbrs[i] })
+
+    if budget < len(nbrs) {
+        // send to a random subset of size 'budget', each with budget=1
+        nbrs = nbrs[:budget]
+        for _, nb := range nbrs {
+            srq2 := srq
+            srq2.Budget = 1
+            n.sendSearchReqTo(nb, srq2)   // no extra decrement here
+        }
+        return
+    }
+
+    // Even split with ±1 on the first 'r' neighbors
+    q := budget / len(nbrs)
+    r := budget % len(nbrs)
+    for i, nb := range nbrs {
+        b := q
+        if i < r { b++ }
+        if b <= 0 { continue }
+        srq2 := srq
+        srq2.Budget = uint(b)            // DO NOT decrement here; the RECEIVER will consume 1
+        n.sendSearchReqTo(nb, srq2)
+    }
+}
+
+

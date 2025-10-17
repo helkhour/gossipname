@@ -15,6 +15,8 @@ import (
 	"golang.org/x/xerrors"
 	"go.dedis.ch/cs438/transport"
 	"go.dedis.ch/cs438/types"
+
+	"regexp"
 )
 
 func (n *node) execRumorsMessage(m types.Message, pkt transport.Packet) error {
@@ -132,15 +134,7 @@ func (n *node) execChatMessage(m types.Message, pkt transport.Packet) error {
 func (n *node) execDataReplyMessage(m types.Message, pkt transport.Packet) error {
 	drm, ok := m.(*types.DataReplyMessage)
 	if !ok { return xerrors.Errorf("data-reply: wrong type") }
-	if pkt.Header != nil {
-		relay := pkt.Header.RelayedBy
-		if relay == "" {
-			relay = pkt.Header.Source
-		}
-		if pkt.Header.Source != "" && relay != "" {
-			n.SetRoutingEntry(pkt.Header.Source, relay)
-		}
-	}
+
 
 	notifyDataWait(n, drm.RequestID, dataReply{Key: drm.Key, Value: drm.Value})
 	return nil
@@ -151,16 +145,9 @@ func (n *node) execDataRequestMessage(m types.Message, pkt transport.Packet) err
 	if !ok {
 		return xerrors.Errorf("data-req: wrong type")
 	}
-
-	// routing touch (same style as other handlers)
-	if pkt.Header != nil {
-		relay := pkt.Header.RelayedBy
-		if relay == "" { relay = pkt.Header.Source }
-		if pkt.Header.Source != "" && relay != "" {
-			n.SetRoutingEntry(pkt.Header.Source, relay)
-		}
-	}
-
+   if !markDRQIfNew(n, drq.RequestID, drq.Key) {
+       return nil
+   }
 	// Look up the value in local blob store; nil if absent
 	var val []byte
 	if n.conf.Storage != nil {
@@ -209,7 +196,7 @@ func (n *node) execSearchReplyMessage(m types.Message, pkt transport.Packet) err
 		src = pkt.Header.Source
 	}
 	if src == "" {
-		notifySearchWait(n, sr.RequestID, searchReply{Files: sr.Responses})
+		notifySearchWait(n, sr.RequestID, searchReply{Responses: sr.Responses})
 		return nil
 	}
 
@@ -230,6 +217,34 @@ func (n *node) execSearchReplyMessage(m types.Message, pkt transport.Packet) err
 		}
 	}
 
-	notifySearchWait(n, sr.RequestID, searchReply{Files: sr.Responses})
+	notifySearchWait(n, sr.RequestID, searchReply{Responses: sr.Responses})
 	return nil
+}
+
+func (n *node) execSearchRequestMessage(m types.Message, pkt transport.Packet) error {
+    srq, ok := m.(*types.SearchRequestMessage)
+    if !ok { return xerrors.Errorf("search-req: wrong type") }
+
+    // 1) Local matches (metafile must be present locally)
+    localFiles := n.searchLocalMatches(regexp.MustCompile(srq.Pattern))
+ 
+     // 2) Reply to srq.Origin (directed via routing)
+    rep := types.SearchReplyMessage{RequestID: srq.RequestID, Responses: localFiles}
+    tmsg, err := n.conf.MessageRegistry.MarshalMessage(&rep)
+    if err == nil {
+        _ = n.Unicast(srq.Origin, tmsg) // ignore error; forwarding still useful
+    }
+
+    // 3) Forward with budget-1 (exclude sender)
+    b := int(srq.Budget) - 1
+    if b <= 0 { return nil }
+	if b > 0 {
+	   upstream := ""
+	   if pkt.Header != nil {
+	       upstream = pkt.Header.RelayedBy
+	       if upstream == "" { upstream = pkt.Header.Source }
+	   }
+	   n.forwardSearchRequest(*srq, upstream, b)             // RIGHT
+	}
+    return nil
 }

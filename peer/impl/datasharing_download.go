@@ -94,28 +94,30 @@ func (n *node) fetchRemoteOnce(key, dst string) ([]byte, error) {
 	if n.conf.MessageRegistry == nil {
 		return nil, xerrors.Errorf("download: nil message registry")
 	}
-
-	// Check forward route to dst
+	// Check we can at least send to dst (forward path)
 	if nextHopFor(n, dst) == "" {
 		return nil, xerrors.Errorf("download: no route to %s", dst)
 	}
 
+	// ---- Backoff parameters with sane floors ----
 	I := n.conf.BackoffDataRequest.Initial
 	F := n.conf.BackoffDataRequest.Factor
 	R := n.conf.BackoffDataRequest.Retry
-	if I < 0 {
-		I = 0
+
+	// Avoid immediate re-send storms (duplication test):
+	if I <= 0 {
+		I = 50 * time.Millisecond // minimal positive initial timeout
 	}
 	if F < 1 {
 		F = 1
 	}
-	if R == 0 {
+	if R <= 0 {
 		R = 1
 	}
 
 	reqID := xid.New().String()
 	w := registerDataWait(n, reqID)
-	defer stopDataWait(n, reqID) // Ensure cleanup always happens
+	defer stopDataWait(n, reqID)
 
 	req := types.DataRequestMessage{
 		RequestID: reqID,
@@ -141,13 +143,18 @@ func (n *node) fetchRemoteOnce(key, dst string) ([]byte, error) {
 				return nil, xerrors.Errorf("download: mismatched key in reply (got %s, want %s)", dr.Key, key)
 			}
 			return dr.Value, nil
+
 		case <-time.After(timeout):
-			// backoff for next attempt
-			timeout = timeout * time.Duration(F)
+			// Exponential backoff for next attempt (use float factor safely)
+			// timeout = timeout * F  (with float)
+			next := time.Duration(float64(timeout) * float64(F))
+			if next < timeout { // overflow guard
+				next = timeout
+			}
+			timeout = next
 		}
 	}
 
-	// No reply after R attempts
 	return nil, xerrors.Errorf("download: timeout waiting for %s from %s", key, dst)
 }
 
