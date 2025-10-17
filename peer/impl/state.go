@@ -30,6 +30,7 @@ var (
 	peerSearch  sync.Map // map[*node]*searchState
         peerCatalog sync.Map // map[*node]*catalogState
 	peerSeenDRQ sync.Map // map[*node]*seenSet for DataRequest dedup
+	peerSeenSRQ sync.Map // map[*node]*seenSet for SearchRequest dedup
 )
 
 
@@ -57,6 +58,7 @@ type searchState struct { mu sync.Mutex; waits map[string]*searchWait }
 type catalogState struct { mu sync.RWMutex; cat peer.Catalog }
 
 type drqSeen struct { mu sync.Mutex; seen map[string]struct{} }
+type srqSeen struct { mu sync.Mutex; seen map[string]struct{} }
 
 
 // ============================================================================
@@ -373,5 +375,21 @@ func markDRQIfNew(n *node, reqID, key string) bool {
     k := reqID + "|" + key
     if _, ok := s.seen[k]; ok { return false }
     s.seen[k] = struct{}{}
+    return true
+}
+
+
+func getSRQSeen(n *node) *srqSeen {
+    if v, ok := peerSeenSRQ.Load(n); ok { return v.(*srqSeen) }
+    s := &srqSeen{seen: make(map[string]struct{})}
+    if v, loaded := peerSeenSRQ.LoadOrStore(n, s); loaded { return v.(*srqSeen) }
+    return s
+}
+
+func markSRQIfNew(n *node, reqID string) bool {
+    s := getSRQSeen(n)
+    s.mu.Lock(); defer s.mu.Unlock()
+    if _, ok := s.seen[reqID]; ok { return false }
+    s.seen[reqID] = struct{}{}
     return true
 }

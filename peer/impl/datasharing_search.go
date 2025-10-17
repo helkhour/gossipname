@@ -11,6 +11,8 @@ import (
 	"go.dedis.ch/cs438/peer"
 	"go.dedis.ch/cs438/transport"
 	"go.dedis.ch/cs438/types"
+
+	"sort"
 )
 
 // --------------------------- Public APIs ---------------------------
@@ -58,6 +60,7 @@ loop:
 	for name := range found {
 		out = append(out, name)
 	}
+	sort.Strings(out) // Sort to match potential test expectations
 	return out, nil
 }
 

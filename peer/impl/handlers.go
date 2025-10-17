@@ -225,10 +225,25 @@ func (n *node) execSearchRequestMessage(m types.Message, pkt transport.Packet) e
     srq, ok := m.(*types.SearchRequestMessage)
     if !ok { return xerrors.Errorf("search-req: wrong type") }
 
+    // Deduplicate requests by RequestID
+    if !markSRQIfNew(n, srq.RequestID) {
+        return nil
+    }
+
+    // Update routing table for the origin via the upstream sender
+    upstream := ""
+    if pkt.Header != nil {
+        upstream = pkt.Header.RelayedBy
+        if upstream == "" { upstream = pkt.Header.Source }
+        if srq.Origin != "" && upstream != "" {
+            n.SetRoutingEntry(srq.Origin, upstream)
+        }
+    }
+
     // 1) Local matches (metafile must be present locally)
     localFiles := n.searchLocalMatches(regexp.MustCompile(srq.Pattern))
  
-     // 2) Reply to srq.Origin (directed via routing)
+    // 2) Reply to srq.Origin (directed via routing)
     rep := types.SearchReplyMessage{RequestID: srq.RequestID, Responses: localFiles}
     tmsg, err := n.conf.MessageRegistry.MarshalMessage(&rep)
     if err == nil {
@@ -238,13 +253,13 @@ func (n *node) execSearchRequestMessage(m types.Message, pkt transport.Packet) e
     // 3) Forward with budget-1 (exclude sender)
     b := int(srq.Budget) - 1
     if b <= 0 { return nil }
-	if b > 0 {
-	   upstream := ""
-	   if pkt.Header != nil {
-	       upstream = pkt.Header.RelayedBy
-	       if upstream == "" { upstream = pkt.Header.Source }
-	   }
-	   n.forwardSearchRequest(*srq, upstream, b)             // RIGHT
-	}
+    if b > 0 {
+       upstream := ""
+       if pkt.Header != nil {
+           upstream = pkt.Header.RelayedBy
+           if upstream == "" { upstream = pkt.Header.Source }
+       }
+       n.forwardSearchRequest(*srq, upstream, b)             // RIGHT
+    }
     return nil
 }
