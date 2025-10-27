@@ -15,13 +15,11 @@ import (
 	"sort"
 )
 
-// --------------------------- Public APIs ---------------------------
-
 // SearchAll returns all matching filenames (local + remote replies).
-// It uses a single RequestID, splits 'budget' evenly among neighbors, waits 'timeout', merges results.
+
 func (n *node) SearchAll(pattern regexp.Regexp, budget uint, timeout time.Duration) ([]string, error) {
 	if n == nil || n.conf.Socket == nil || n.conf.MessageRegistry == nil || n.conf.Storage == nil {
-		return nil, xerrors.Errorf("searchAll: invalid configuration")
+		return nil, xerrors.Errorf("invalid configuration for searchAll")
 	}
 	// 0) Prepare waiter (single RequestID for this search)
 	reqID := xid.New().String()
@@ -65,13 +63,12 @@ loop:
 }
 
 // SearchFirst returns the first filename for which some peer fully knows the file.
-// First check locally; else perform expanding-ring {B,F,R,T}.
 func (n *node) SearchFirst(pattern regexp.Regexp, conf peer.ExpandingRing) (string, error) {
 	if n == nil || n.conf.Socket == nil || n.conf.MessageRegistry == nil || n.conf.Storage == nil {
-		return "", xerrors.Errorf("searchFirst: invalid configuration")
+		return "", xerrors.Errorf("invalid configuration for searchFirst")
 	}
 
-	// 0) Local full-match check
+	// 0) Local full match
 	if name, ok := n.localFullMatch(&pattern); ok {
 		return name, nil
 	}
@@ -79,47 +76,49 @@ func (n *node) SearchFirst(pattern regexp.Regexp, conf peer.ExpandingRing) (stri
 	// 1) Expanding-ring: try R times, budgets B, B*F, ...
 	budget := conf.Initial
 	for try := 0; try < int(conf.Retry); try++ {
-		reqID := xid.New().String()
-		w := registerSearchWait(n, reqID)
-
-		// send one wave at current budget
-		n.sendInitialSearch(pattern.String(), budget, reqID)
-
-		// wait up to T for a full match in any reply
-		fullTimer := time.NewTimer(conf.Timeout)
-		found := ""
-	WAIT:
-		for {
-			select {
-			case rep := <-w.ch:
-				name := firstFullMatchFromReply(rep)
-				if name != "" {
-					found = name
-					break WAIT
-				}
-			case <-fullTimer.C:
-				break WAIT
-			}
-		}
-		fullTimer.Stop()
-		stopSearchWait(n, reqID)
-
-		if found != "" {
-			return found, nil
-		}
-		// else: expand the ring
-		if conf.Factor < 1 {
-			conf.Factor = 1
-		}
-		budget = uint(float64(budget) * float64(conf.Factor))
-		if budget == 0 {
-			budget = 1
-		}
+    if name := n.sendWaveAndWait(pattern.String(), budget, conf.Timeout); name != "" {
+        return name, nil
+    }
+    budget = updateBudget(budget, conf.Factor)
 	}
-	return "", nil // ✅ no error if no full match found
+	
+	return "", nil // no error if no full match found
 }
 
-// --------------------------- Helpers used by both ---------------------------
+// sendWaveAndWait sends a wave with given budget, then waits up to timeout
+// for any reply that contains a full match. Returns the first matching name or "".
+func (n *node) sendWaveAndWait(pattern string, budget uint, timeout time.Duration) string {
+	reqID := xid.New().String()
+	w := registerSearchWait(n, reqID)
+	defer stopSearchWait(n, reqID)
+
+	// send one wave at current budget
+	n.sendInitialSearch(pattern, budget, reqID)
+
+	// wait up to timeout for a full match
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	for {
+		select {
+		case rep := <-w.ch:
+			if name := firstFullMatchFromReply(rep); name != "" { return name }
+		case <-timer.C:
+	 		return ""
+		}
+	}
+}
+
+// updateBudget multiplies the budget by factor with the original guards.
+func updateBudget(budget, factor uint) uint {
+    if factor < 1 { factor =  1 }
+    if budget == 0 { budget = 1 }
+    // overflow guard: if budget*factor would overflow, clamp to max uint
+    if factor != 0 && budget > (^uint(0))/factor { return ^uint(0)}
+    next := budget * factor
+    if next == 0 { next = 1 }
+    return next
+}
 
 // sendInitialSearch builds a SearchRequestMessage with the given RequestID and splits budget across neighbors.
 func (n *node) sendInitialSearch(pattern string, budget uint, reqID string) {
@@ -127,9 +126,7 @@ func (n *node) sendInitialSearch(pattern string, budget uint, reqID string) {
 	if my == "" { return }
 
 	nbrs := n.neighborsExcept("") // all neighbors
-	if len(nbrs) == 0 || budget == 0 {
-		return
-	}
+	if len(nbrs) == 0 || budget == 0 { return }
 
 	// Shuffle neighbors for random allocation
 	rand.Shuffle(len(nbrs), func(i, j int) { nbrs[i], nbrs[j] = nbrs[j], nbrs[i] })
@@ -158,9 +155,7 @@ func (n *node) sendInitialSearch(pattern string, budget uint, reqID string) {
 	r := int(budget) % len(nbrs)
 	for i, nb := range nbrs {
 		b := q
-		if i < r {
-			b++
-		}
+		if i < r { b++ }
 		if b <= 0 { continue }
 		srq := base
 		srq.Budget = uint(b)
@@ -206,18 +201,12 @@ func (n *node) sendSearchReqTo(dst string, srq types.SearchRequestMessage) {
 func (n *node) localMatchingNamesWithMetafile(re *regexp.Regexp) []string {
 	ns := n.conf.Storage.GetNamingStore()
 	blob := n.conf.Storage.GetDataBlobStore()
-	if ns == nil || blob == nil {
-		return nil
-	}
+	if ns == nil || blob == nil { return nil }
 
 	var res []string
 	ns.ForEach(func(name string, val []byte) bool {
-		if !re.MatchString(name) {
-			return true
-		}
-		if val == nil || len(val) == 0 {
-			return true
-		}
+		if !re.MatchString(name) { return true }
+		if len(val) == 0 { return true }
 		if meta := blob.Get(string(val)); meta != nil {
 			res = append(res, name)
 		}
@@ -230,9 +219,7 @@ func (n *node) localMatchingNamesWithMetafile(re *regexp.Regexp) []string {
 func (n *node) localFullMatch(re *regexp.Regexp) (string, bool) {
 	ns := n.conf.Storage.GetNamingStore()
 	blob := n.conf.Storage.GetDataBlobStore()
-	if ns == nil || blob == nil {
-		return "", false
-	}
+	if ns == nil || blob == nil { return "", false }
 
 	var found string
 	ns.ForEach(func(name string, val []byte) bool {

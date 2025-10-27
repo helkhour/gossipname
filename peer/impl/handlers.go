@@ -131,6 +131,8 @@ func (n *node) execChatMessage(m types.Message, pkt transport.Packet) error {
 }
 
 
+// ---------------------  Data Reply Message ----------------------- //
+
 func (n *node) execDataReplyMessage(m types.Message, pkt transport.Packet) error {
 	drm, ok := m.(*types.DataReplyMessage)
 	if !ok { return xerrors.Errorf("data-reply: wrong type") }
@@ -140,26 +142,26 @@ func (n *node) execDataReplyMessage(m types.Message, pkt transport.Packet) error
 	return nil
 }
 
+
+// --------------------- Data Request Message ----------------------- //
+
 func (n *node) execDataRequestMessage(m types.Message, pkt transport.Packet) error {
 	drq, ok := m.(*types.DataRequestMessage)
 	if !ok {
 		return xerrors.Errorf("data-req: wrong type")
 	}
-   if !markDRQIfNew(n, drq.RequestID, drq.Key) {
-       return nil
-   }
-	// Look up the value in local blob store; nil if absent
+   if !markDRQIfNew(n, drq.RequestID, drq.Key) { return nil }
 	var val []byte
 	if n.conf.Storage != nil {
 		if blob := n.conf.Storage.GetDataBlobStore(); blob != nil {
-			val = blob.Get(drq.Key) // ONE return; nil means "not found"
+			val = blob.Get(drq.Key) // nil if missing
 		}
 	}
 
 	reply := types.DataReplyMessage{
 		RequestID: drq.RequestID,
 		Key:       drq.Key,
-		Value:     val, // may be nil
+		Value:     val, 
 	}
 	tmsg, err := n.conf.MessageRegistry.MarshalMessage(&reply)
 	if err != nil {
@@ -179,58 +181,73 @@ func (n *node) execDataRequestMessage(m types.Message, pkt transport.Packet) err
 	return nil
 }
 
+
+// --------------------- Search Reply Message ----------------------- //
+
 func (n *node) execSearchReplyMessage(m types.Message, pkt transport.Packet) error {
 	sr, ok := m.(*types.SearchReplyMessage)
 	if !ok {
 		return xerrors.Errorf("search-reply: wrong type")
 	}
 
-	if pkt.Header != nil {
-		relay := pkt.Header.RelayedBy
-		if relay == "" { relay = pkt.Header.Source }
-		if pkt.Header.Source != "" && relay != "" { n.SetRoutingEntry(pkt.Header.Source, relay) }
-	}
+	// 1) Update routing from header 
+	n.updateRoutingFromHeader(pkt.Header)
 
-	src := ""
-	if pkt.Header != nil {
-		src = pkt.Header.Source
-	}
+	// 2) Determine source; if unknown, just notify waiter and return
+	src := sourceFromHeader(pkt.Header)
 	if src == "" {
 		notifySearchWait(n, sr.RequestID, searchReply{Responses: sr.Responses})
 		return nil
 	}
 
-	if n.conf.Storage != nil {
-		ns := n.conf.Storage.GetNamingStore()
-		for _, fi := range sr.Responses {
-			if ns != nil && fi.Name != "" && fi.Metahash != "" {
-				ns.Set(fi.Name, []byte(fi.Metahash))
-			}
-			if fi.Metahash != "" {
-				n.UpdateCatalog(fi.Metahash, src)
-			}
-			for _, ck := range fi.Chunks {
-				if len(ck) > 0 {
-					n.UpdateCatalog(string(ck), src)
-				}
-			}
-		}
-	}
+	// 3) Persist naming + catalog info
+	n.persistSearchResults(sr.Responses, src)
 
+	// 4) Notify waiter with the responses
 	notifySearchWait(n, sr.RequestID, searchReply{Responses: sr.Responses})
 	return nil
 }
+
+// --- helpers ---
+
+func (n *node) updateRoutingFromHeader(h *transport.Header) {
+	if h == nil { return }
+	relay := h.RelayedBy
+	if relay == "" { relay = h.Source }
+	if h.Source != "" && relay != "" {
+		n.SetRoutingEntry(h.Source, relay)
+	}
+}
+
+func sourceFromHeader(h *transport.Header) string {
+	if h == nil { return "" }
+	return h.Source
+}
+
+func (n *node) persistSearchResults(responses []types.FileInfo, src string) {
+	if n.conf.Storage == nil { return }
+	ns := n.conf.Storage.GetNamingStore()
+
+	for _, fi := range responses {
+		if ns != nil && fi.Name != "" && fi.Metahash != "" {
+			ns.Set(fi.Name, []byte(fi.Metahash))
+		}
+
+		if fi.Metahash != "" { n.UpdateCatalog(fi.Metahash, src) }
+		for _, ck := range fi.Chunks {
+			if len(ck) > 0 { n.UpdateCatalog(string(ck), src) }
+		}
+	}
+}
+
+// --------------------- Search Request Message ----------------------- //
 
 func (n *node) execSearchRequestMessage(m types.Message, pkt transport.Packet) error {
     srq, ok := m.(*types.SearchRequestMessage)
     if !ok { return xerrors.Errorf("search-req: wrong type") }
 
-    // Deduplicate requests by RequestID
-    if !markSRQIfNew(n, srq.RequestID) {
-        return nil
-    }
+    if !markSRQIfNew(n, srq.RequestID) {return nil }
 
-    // Update routing table for the origin via the upstream sender
     upstream := ""
     if pkt.Header != nil {
         upstream = pkt.Header.RelayedBy
@@ -240,17 +257,15 @@ func (n *node) execSearchRequestMessage(m types.Message, pkt transport.Packet) e
         }
     }
 
-    // 1) Local matches (metafile must be present locally)
+    // 1) Local matches (is metafile present locally ? )
     localFiles := n.searchLocalMatches(regexp.MustCompile(srq.Pattern))
  
-    // 2) Reply to srq.Origin (directed via routing)
+    // 2) Reply to srq.Origin 
     rep := types.SearchReplyMessage{RequestID: srq.RequestID, Responses: localFiles}
     tmsg, err := n.conf.MessageRegistry.MarshalMessage(&rep)
-    if err == nil {
-        _ = n.Unicast(srq.Origin, tmsg) // ignore error; forwarding still useful
-    }
+    if err == nil { _ = n.Unicast(srq.Origin, tmsg) }
 
-    // 3) Forward with budget-1 (exclude sender)
+    // 3) Forward with budget-1
     b := int(srq.Budget) - 1
     if b <= 0 { return nil }
     if b > 0 {
@@ -259,7 +274,7 @@ func (n *node) execSearchRequestMessage(m types.Message, pkt transport.Packet) e
            upstream = pkt.Header.RelayedBy
            if upstream == "" { upstream = pkt.Header.Source }
        }
-       n.forwardSearchRequest(*srq, upstream, b)             // RIGHT
+       n.forwardSearchRequest(*srq, upstream, b)
     }
     return nil
 }

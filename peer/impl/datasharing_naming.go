@@ -1,16 +1,14 @@
-// peer/impl/datasharing_naming.go
 package impl
 
 import "golang.org/x/xerrors"
 
 // Tag(name, mh) records name -> metahash in the naming store.
-// Naming store values are []byte.
 func (n *node) Tag(name, mh string) error {
-	if n == nil || n.conf.Storage == nil { return xerrors.Errorf("tag: nil storage") }
-	if name == "" || mh == "" { return xerrors.Errorf("tag: empty input") }
+	if n == nil || n.conf.Storage == nil { return xerrors.Errorf("storage is nil") }
+	if name == "" || mh == "" { return xerrors.Errorf("input is empty") }
 	ns := n.conf.Storage.GetNamingStore()
-	if ns == nil { return xerrors.Errorf("tag: nil naming store") }
-	// Set has no return value; store value as bytes.
+	if ns == nil { return xerrors.Errorf("naming store is nil") }
+
 	ns.Set(name, []byte(mh))
 	return nil
 }

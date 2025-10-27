@@ -328,15 +328,14 @@ func registerSearchWait(n *node, reqID string) *searchWait {
     return w
 }
 
-func notifySearchWait(n *node, reqID string, sr searchReply) bool {
+func notifySearchWait(n *node, reqID string, sr searchReply) {
     ss := getSearchState(n)
     ss.mu.Lock()
     w, ok := ss.waits[reqID]
     ss.mu.Unlock()
-    if !ok { return false }
+    if !ok { return }
 
     select { case w.ch <- sr: default: }
-    return true
 }
 
 func stopSearchWait(n *node, reqID string) {
