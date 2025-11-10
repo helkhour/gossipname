@@ -51,41 +51,35 @@ func resetForNextInstance(n *node, newStep uint64) {
 // Acceptor rules
 // ------------------------------
 
-// recordPrepare applies Phase 1: promise if id >= maxID (re-promise on ==), raising ceiling only on >
+// recordPrepare: only on strictly greater IDs; reject id==0
 func recordPrepare(n *node, step, id uint) (bool, uint, *types.PaxosValue) {
-	cs := getConsensusState(n)
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-
-	if uint64(step) != cs.currStep {
-		return false, 0, nil
-	}
-	if uint64(id) < cs.maxID {
-		return false, 0, nil
-	}
-	if uint64(id) > cs.maxID {
-		cs.maxID = uint64(id)
-	}
-	return true, uint(cs.acceptedID), cs.acceptedVal
+    if id == 0 {
+        return false, 0, nil
+    }
+    cs := getConsensusState(n)
+    cs.mu.Lock()
+    defer cs.mu.Unlock()
+    if uint64(id) <= cs.maxID {
+        return false, 0, nil
+    }
+    cs.maxID = uint64(id)
+    return true, uint(cs.acceptedID), cs.acceptedVal
 }
 
-// recordPropose applies Phase 2: accept iff id == maxID, record accepted value
+// recordPropose: accept only if proposed id matches maxID
 func recordPropose(n *node, step, id uint, v types.PaxosValue) bool {
-	cs := getConsensusState(n)
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-
-	if uint64(step) != cs.currStep {
-		return false
-	}
-	if uint64(id) != cs.maxID {
-		return false
-	}
-	cs.acceptedID = uint64(id)
-	valCopy := v
-	cs.acceptedVal = &valCopy
-	return true
+    cs := getConsensusState(n)
+    cs.mu.Lock()
+    defer cs.mu.Unlock()
+    if uint64(id) != cs.maxID {
+        return false
+    }
+    cs.acceptedID = uint64(id)
+    valCopy := v
+    cs.acceptedVal = &valCopy
+    return true
 }
+
 
 // ------------------------------
 // Rumor / direct send helpers

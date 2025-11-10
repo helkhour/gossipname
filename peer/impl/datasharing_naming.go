@@ -46,14 +46,6 @@ func (n *node) Tag(name, mh string) error {
 			return err
 		}
 
-		// immediately send self-promise (private to me), as tests expect local promise traffic
-		_ = sendPrivate(n, my, &types.PaxosPromiseMessage{
-			Step:          step,
-			ID:            prepareID,
-			AcceptedID:    0,
-			AcceptedValue: nil,
-		})
-
 		// wait before Phase 2
 		<-paxosRetryTicker(n.conf.PaxosProposerRetry)
 
