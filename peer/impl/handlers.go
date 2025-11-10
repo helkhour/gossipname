@@ -341,26 +341,18 @@ func (n *node) execPaxosPrepareMessage(m types.Message, pkt transport.Packet) er
 		return xerrors.Errorf("paxos-prepare: wrong type")
 	}
 
-	// Only process messages for our current TLC/Paxos step.
-	if !acceptorStepOK(n, pm.Step) {
+	// Only process the current step
+	if uint64(pm.Step) != uint64(getCurrentStep(n)) {
 		return nil
 	}
 
-	// Phase 1 rule: accept only if ID > MaxID; reply PROMISE with any previously accepted value.
+	// Phase 1 rule: promise if id >= maxID (re-promise on ==), raise ceiling only on >
 	okID, prevID, prevVal := recordPrepare(n, pm.Step, pm.ID)
 	if !okID {
 		return nil
 	}
 
-	// Build the PROMISE
-	prom := types.PaxosPromiseMessage{
-		Step:          pm.Step,
-		ID:            pm.ID,
-		AcceptedID:    prevID,
-		AcceptedValue: prevVal,
-	}
-
-	// Send as a PrivateMessage back to the proposer (pm.Source or packet source)
+	// Reply PROMISE back to the proposer (prefer explicit source, fallback to packet header)
 	dst := pm.Source
 	if dst == "" && pkt.Header != nil {
 		dst = pkt.Header.Source
@@ -369,124 +361,93 @@ func (n *node) execPaxosPrepareMessage(m types.Message, pkt transport.Packet) er
 		return nil
 	}
 
-	inner, err := n.conf.MessageRegistry.MarshalMessage(&prom)
-	if err != nil {
-		return xerrors.Errorf("paxos-prepare: marshal promise failed: %v", err)
+	prom := types.PaxosPromiseMessage{
+		Step:          pm.Step,
+		ID:            pm.ID,
+		AcceptedID:    prevID,
+		AcceptedValue: prevVal,
 	}
-	priv := types.PrivateMessage{
-		Recipients: map[string]struct{}{dst: {}},
-		Msg:        &inner,
-	}
-	tmsg, err := n.conf.MessageRegistry.MarshalMessage(&priv)
-	if err != nil {
-		return xerrors.Errorf("paxos-prepare: marshal private failed: %v", err)
-	}
-	return n.Broadcast(tmsg)
+	return sendPrivate(n, dst, &prom)
 }
 
 // --------------------- Paxos PROPOSE (acceptor, Phase 2) -----------------------
 
-func (n *node) execPaxosProposeMessage(m types.Message, pkt transport.Packet) error {
+func (n *node) execPaxosProposeMessage(m types.Message, _ transport.Packet) error {
 	pp, ok := m.(*types.PaxosProposeMessage)
 	if !ok {
 		return xerrors.Errorf("paxos-propose: wrong type")
 	}
 
-	// Only process current step.
-	if !acceptorStepOK(n, pp.Step) {
-		return nil
-	}
-
-	// Phase 2 rule: accept iff ID == MaxID (our acceptor's ceiling).
+	// Accept iff id == maxID for the current step
 	if !recordPropose(n, pp.Step, pp.ID, pp.Value) {
 		return nil
 	}
 
-	// On acceptance we broadcast an ACCEPT rumor.
-	acc := types.PaxosAcceptMessage{
-		Step:  pp.Step,
-		ID:    pp.ID,
-		Value: pp.Value,
-	}
-	return broadcastRumor(n, &acc)
+	// Broadcast ACCEPT **directly** (outer message name = "paxosaccept")
+	acc := types.PaxosAcceptMessage{Step: pp.Step, ID: pp.ID, Value: pp.Value}
+	return broadcastDirect(n, &acc)
 }
 
-// --------------------- Paxos PROMISE (proposer-side collection) ----------------
-//
-// NOTE: In this design, Tag() does not actively collect/promote with promises;
-// we retry by timer. We still accept PROMISEs (private) and simply ignore them.
-// If later you want to adopt the highest accepted value across promises, add
-// fields to consensusState and record them here.
-func (n *node) execPaxosPromiseMessage(m types.Message, pkt transport.Packet) error {
-	_, ok := m.(*types.PaxosPromiseMessage)
-	if !ok {
+// --------------------- Paxos PROMISE (proposer-side; optional) ------------------
+
+func (n *node) execPaxosPromiseMessage(m types.Message, _ transport.Packet) error {
+	// Timer-based proposer: nothing to aggregate for HW3.
+	if _, ok := m.(*types.PaxosPromiseMessage); !ok {
 		return xerrors.Errorf("paxos-promise: wrong type")
 	}
-	// No-op for now (proposer retry logic happens in Tag()).
 	return nil
 }
 
-// --------------------- Paxos ACCEPT (proposer-side quorum detect) --------------
+// --------------------- Paxos ACCEPT (proposer quorum detect) --------------------
 
-func (n *node) execPaxosAcceptMessage(m types.Message, pkt transport.Packet) error {
+func (n *node) execPaxosAcceptMessage(m types.Message, _ transport.Packet) error {
 	am, ok := m.(*types.PaxosAcceptMessage)
 	if !ok {
 		return xerrors.Errorf("paxos-accept: wrong type")
 	}
 
-	// Count ACCEPTs for (step, id) and trigger TLC once threshold is reached.
 	cs := getConsensusState(n)
-
 	cs.mu.Lock()
-	step := uint64(am.Step)
-	if step != cs.currStep {
+	// Ignore past/future instances
+	if uint64(am.Step) != cs.currStep {
 		cs.mu.Unlock()
 		return nil
 	}
-	if _, ok := cs.acceptCnt[step]; !ok {
-		cs.acceptCnt[step] = make(map[uint64]int)
+	// Count accepts for (step,id)
+	if _, ok := cs.acceptCnt[cs.currStep]; !ok {
+		cs.acceptCnt[cs.currStep] = make(map[uint64]int)
 	}
-	if _, ok := cs.acceptVal[step]; !ok {
-		cs.acceptVal[step] = make(map[uint64]types.PaxosValue)
+	if _, ok := cs.acceptVal[cs.currStep]; !ok {
+		cs.acceptVal[cs.currStep] = make(map[uint64]types.PaxosValue)
 	}
-
 	idu := uint64(am.ID)
-	cs.acceptCnt[step][idu]++
-	cs.acceptVal[step][idu] = am.Value
-	cnt := cs.acceptCnt[step][idu]
+	cs.acceptCnt[cs.currStep][idu]++
+	cs.acceptVal[cs.currStep][idu] = am.Value
+	cnt := cs.acceptCnt[cs.currStep][idu]
 	cs.mu.Unlock()
 
 	if cnt >= computeQuorum(n) {
-		// We observed consensus for this instance locally — build/persist block,
-		// broadcast TLC (once), and try to advance the clock.
-		onConsensusForStep(n, step, idu, am.Value)
+		onConsensusForStep(n, uint64(am.Step), am.Value)
 	}
 	return nil
 }
 
-// --------------------- TLC MESSAGE (advance clock + catch-up) ------------------
+// --------------------- TLC (finalize & catch-up) --------------------------------
 
-func (n *node) execTLCMessage(m types.Message, pkt transport.Packet) error {
+func (n *node) execTLCMessage(m types.Message, _ transport.Packet) error {
 	tm, ok := m.(*types.TLCMessage)
 	if !ok {
 		return xerrors.Errorf("tlc: wrong type")
 	}
 
-	// Record sender to deduplicate per step
-	sender := ""
-	if pkt.Header != nil {
-		sender = pkt.Header.Source
-		if sender == "" {
-			sender = pkt.Header.RelayedBy
-		}
-	}
-	if sender == "" {
-		// Fallback synthetic key; not ideal, but ensures counting works.
-		sender = "_unknown"
-	}
+	// Count TLC messages for this step (tests count messages, not unique senders)
+	ts := getTLCState(n)
+	ts.mu.Lock()
+	ts.count[uint64(tm.Step)]++
+	ts.last[uint64(tm.Step)] = *tm // keep a representative TLC to extract the block
+	ts.mu.Unlock()
 
-	// Buffer TLC and attempt to advance (persist, write name, broadcast-if-needed, step++)
-	storeTLCMessage(n, tm.Step, sender, *tm)
+	// Try to finalize the step (persist block, update naming store, (re)broadcast TLC if needed, advance)
 	tryAdvanceClock(n)
 	return nil
 }

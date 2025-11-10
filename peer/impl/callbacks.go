@@ -14,10 +14,10 @@ func (n *node) registerCallbacks() {
 	n.conf.MessageRegistry.RegisterMessageCallback(types.DataRequestMessage{}, n.execDataRequestMessage)
 	n.conf.MessageRegistry.RegisterMessageCallback(types.SearchReplyMessage{}, n.execSearchReplyMessage)
 	n.conf.MessageRegistry.RegisterMessageCallback(types.SearchRequestMessage{}, n.execSearchRequestMessage)
-	// n.conf.MessageRegistry.RegisterMessageCallback(types.PaxosPrepareMessage{}, n.execPaxosPrepareMessage)
-	// n.conf.MessageRegistry.RegisterMessageCallback(types.PaxosPromiseMessage{}, n.execPaxosPromiseMessage)
-	// n.conf.MessageRegistry.RegisterMessageCallback(types.PaxosProposeMessage{}, n.execPaxosProposeMessage)
-	// n.conf.MessageRegistry.RegisterMessageCallback(types.PaxosAcceptMessage{}, n.execPaxosAcceptMessage)
-	// n.conf.MessageRegistry.RegisterMessageCallback(types.TLCMessage{}, n.execTLCMessage)
+	n.conf.MessageRegistry.RegisterMessageCallback(types.PaxosPrepareMessage{}, n.execPaxosPrepareMessage)
+	n.conf.MessageRegistry.RegisterMessageCallback(types.PaxosPromiseMessage{}, n.execPaxosPromiseMessage)
+	n.conf.MessageRegistry.RegisterMessageCallback(types.PaxosProposeMessage{}, n.execPaxosProposeMessage)
+	n.conf.MessageRegistry.RegisterMessageCallback(types.PaxosAcceptMessage{}, n.execPaxosAcceptMessage)
+	n.conf.MessageRegistry.RegisterMessageCallback(types.TLCMessage{}, n.execTLCMessage)
 
 }

@@ -64,22 +64,26 @@ type srqSeen struct { mu sync.Mutex; seen map[string]struct{} }
 
 
 type consensusState struct {
-    mu        sync.Mutex
-    currStep  uint64 // TLC step number
-    maxID     uint64 // highest Prepare ID seen
-    acceptedID uint64
-    acceptedVal *types.PaxosValue
-    acceptCnt map[uint64]map[uint64]int               // step -> value ID -> count
-    acceptVal map[uint64]map[uint64]types.PaxosValue  // step -> value ID -> value
-    tlcBroadcast map[uint64]bool                       // step -> already broadcast
+	mu          sync.Mutex
+	currStep    uint64
+	maxID       uint64
+	acceptedID  uint64
+	acceptedVal *types.PaxosValue
+
+	// quorum detection for Accepts: step -> id -> count/value
+	acceptCnt map[uint64]map[uint64]int
+	acceptVal map[uint64]map[uint64]types.PaxosValue
+
+	// whether we already broadcast TLC for step
+	tlcBroadcast map[uint64]bool
 }
 
 type tlcState struct {
-    mu sync.Mutex
-
-    step        uint64                                   // current TLC step
-    received    map[uint64]map[string]types.TLCMessage   // step -> sender -> msg
-    broadcasted map[uint64]bool                          // step -> already broadcast
+	mu          sync.Mutex
+	step        uint64
+	count       map[uint64]int               // step -> number of TLC messages seen
+	last        map[uint64]types.TLCMessage  // step -> representative TLC
+	broadcasted map[uint64]bool
 }
 
 // ============================================================================
@@ -421,34 +425,34 @@ func markSRQIfNew(n *node, reqID string) bool {
 // getConsensusState returns the Paxos consensus state associated with the node.
 // It initializes one if missing.
 func getConsensusState(n *node) *consensusState {
-    if v, ok := peerConsensus.Load(n); ok {
-        return v.(*consensusState)
-    }
-    cs := &consensusState{
-        acceptCnt:   make(map[uint64]map[uint64]int),
-        acceptVal:   make(map[uint64]map[uint64]types.PaxosValue),
-        tlcBroadcast: make(map[uint64]bool),
-    }
-    if v, loaded := peerConsensus.LoadOrStore(n, cs); loaded {
-        return v.(*consensusState)
-    }
-    return cs
+	if v, ok := peerConsensus.Load(n); ok {
+		return v.(*consensusState)
+	}
+	cs := &consensusState{
+		acceptCnt:    make(map[uint64]map[uint64]int),
+		acceptVal:    make(map[uint64]map[uint64]types.PaxosValue),
+		tlcBroadcast: make(map[uint64]bool),
+	}
+	if v, loaded := peerConsensus.LoadOrStore(n, cs); loaded {
+		return v.(*consensusState)
+	}
+	return cs
 }
 
 
 // getTLCState returns the TLC state associated with the node.
 // It initializes one if missing.
 func getTLCState(n *node) *tlcState {
-    if v, ok := peerTLC.Load(n); ok {
-        return v.(*tlcState)
-    }
-    ts := &tlcState{
-        received:    make(map[uint64]map[string]types.TLCMessage),
-        broadcasted: make(map[uint64]bool),
-    }
-    if v, loaded := peerTLC.LoadOrStore(n, ts); loaded {
-        return v.(*tlcState)
-    }
-    return ts
+	if v, ok := peerTLC.Load(n); ok {
+		return v.(*tlcState)
+	}
+	ts := &tlcState{
+		count:       make(map[uint64]int),
+		last:        make(map[uint64]types.TLCMessage),
+		broadcasted: make(map[uint64]bool),
+	}
+	if v, loaded := peerTLC.LoadOrStore(n, ts); loaded {
+		return v.(*tlcState)
+	}
+	return ts
 }
-

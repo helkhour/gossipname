@@ -1,10 +1,6 @@
 // consensus_utils.go
 //
-// Helpers for HW3 Paxos/TLC/Blockchain adapted to your codebase:
-// - Step/ID are uint
-// - Quorum uses Configuration.PaxosThreshold if set, else majority (N/2 + 1)
-// - BlockchainBlock: Index uint, Hash/PrevHash []byte
-// - Replace lastBlockKey with your storage constant if you have one.
+// Utilities for Paxos/TLC/Blockchain adapted to HW3 tests.
 
 package impl
 
@@ -15,17 +11,25 @@ import (
 	"time"
 
 	"go.dedis.ch/cs438/storage"
-	"go.dedis.ch/cs438/types" // PaxosValue, TLCMessage, BlockchainBlock
+	"go.dedis.ch/cs438/transport"
+	"go.dedis.ch/cs438/types"
 )
 
-// If you already have a canonical key (e.g., storage.LastBlockKey), replace this.
-const lastBlockKey = storage.LastBlockKey
-
 // ------------------------------
-// Step & quorum helpers
+// Quorum & step helpers
 // ------------------------------
 
-// getCurrentStep reads the TLC/Paxos instance index from consensusState.
+func computeQuorum(n *node) int {
+	N := n.conf.TotalPeers
+	if N == 0 {
+		N = 1
+	}
+	if n.conf.PaxosThreshold != nil {
+		return n.conf.PaxosThreshold(N)
+	}
+	return int(N/2) + 1
+}
+
 func getCurrentStep(n *node) uint {
 	cs := getConsensusState(n)
 	cs.mu.Lock()
@@ -33,35 +37,21 @@ func getCurrentStep(n *node) uint {
 	return uint(cs.currStep)
 }
 
-// setCurrentStep updates the TLC step in consensusState.
-func setCurrentStep(n *node, newStep uint) {
+func resetForNextInstance(n *node, newStep uint64) {
 	cs := getConsensusState(n)
 	cs.mu.Lock()
-	cs.currStep = uint64(newStep)
+	cs.currStep = newStep
+	cs.maxID = 0
+	cs.acceptedID = 0
+	cs.acceptedVal = nil
 	cs.mu.Unlock()
 }
 
-// computeQuorum returns the threshold using Configuration.PaxosThreshold if set;
-// otherwise majority (N/2 + 1).
-func computeQuorum(n *node) int {
-	if n == nil || n.conf.TotalPeers == 0 {
-		return 1
-	}
-	if n.conf.PaxosThreshold != nil {
-		return n.conf.PaxosThreshold(n.conf.TotalPeers)
-	}
-	return int(n.conf.TotalPeers/2) + 1
-}
-
 // ------------------------------
-// Acceptor state helpers
+// Acceptor rules
 // ------------------------------
 
-// acceptorStepOK checks that an incoming message matches our current step.
-func acceptorStepOK(n *node, step uint) bool { return step == getCurrentStep(n) }
-
-// recordPrepare applies the Prepare(ID) rule: accept iff ID > MaxID.
-// Returns (ok, prevAcceptedID, prevAcceptedVal).
+// recordPrepare applies Phase 1: promise if id >= maxID (re-promise on ==), raising ceiling only on >
 func recordPrepare(n *node, step, id uint) (bool, uint, *types.PaxosValue) {
 	cs := getConsensusState(n)
 	cs.mu.Lock()
@@ -70,14 +60,16 @@ func recordPrepare(n *node, step, id uint) (bool, uint, *types.PaxosValue) {
 	if uint64(step) != cs.currStep {
 		return false, 0, nil
 	}
-	if uint64(id) <= cs.maxID {
+	if uint64(id) < cs.maxID {
 		return false, 0, nil
 	}
-	cs.maxID = uint64(id)
-	return uint64(id) > 0, uint(cs.acceptedID), cs.acceptedVal
+	if uint64(id) > cs.maxID {
+		cs.maxID = uint64(id)
+	}
+	return true, uint(cs.acceptedID), cs.acceptedVal
 }
 
-// recordPropose applies the Propose(ID, Value) rule: accept iff ID == MaxID.
+// recordPropose applies Phase 2: accept iff id == maxID, record accepted value
 func recordPropose(n *node, step, id uint, v types.PaxosValue) bool {
 	cs := getConsensusState(n)
 	cs.mu.Lock()
@@ -95,315 +87,205 @@ func recordPropose(n *node, step, id uint, v types.PaxosValue) bool {
 	return true
 }
 
-// resetAcceptor clears acceptor state and sets the new step.
-func resetAcceptor(n *node, newStep uint) {
-	cs := getConsensusState(n)
-	cs.mu.Lock()
-	cs.currStep = uint64(newStep)
-	cs.maxID = 0
-	cs.acceptedID = 0
-	cs.acceptedVal = nil
-	cs.mu.Unlock()
-}
-
 // ------------------------------
-// TLC buffering & quorum helpers
+// Rumor / direct send helpers
 // ------------------------------
 
-// storeTLCMessage buffers a TLC message by (step, sender). Returns current count.
-func storeTLCMessage(n *node, step uint, sender string, msg types.TLCMessage) int {
-	ts := getTLCState(n)
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
-
-	m, ok := ts.received[uint64(step)]
-	if !ok {
-		m = make(map[string]types.TLCMessage)
-		ts.received[uint64(step)] = m
-	}
-	m[sender] = msg
-	return len(m)
-}
-
-// hasTLCThreshold reports whether we have >= quorum TLC messages for step.
-func hasTLCThreshold(n *node, step uint) bool {
-	ts := getTLCState(n)
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
-	m := ts.received[uint64(step)]
-	return m != nil && len(m) >= computeQuorum(n)
-}
-
-// markedTLCBroadcast reports whether we already broadcast our TLC for step.
-func markedTLCBroadcast(n *node, step uint) bool {
-	ts := getTLCState(n)
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
-	return ts.broadcasted[uint64(step)]
-}
-
-// markTLCBroadcast marks that we broadcast our TLC for step.
-func markTLCBroadcast(n *node, step uint) {
-	ts := getTLCState(n)
-	ts.mu.Lock()
-	ts.broadcasted[uint64(step)] = true
-	ts.mu.Unlock()
-}
-
-// ------------------------------
-// Blockchain helpers
-// ------------------------------
-
-// loadLastHash returns the 32-byte last hash or zeros if none.
-func loadLastHash(n *node) (out [32]byte) {
-	if n == nil || n.conf.Storage == nil {
-		return out
-	}
-	bs := n.conf.Storage.GetBlockchainStore()
-	if bs == nil {
-		return out
-	}
-	raw := bs.Get(lastBlockKey) // replace with storage.LastBlockKey if you have it
-	if len(raw) == 32 {
-		copy(out[:], raw)
-	}
-	return out
-}
-
-// persistBlock stores the block by hex(Hash) and updates the last-block pointer.
-func persistBlock(n *node, blk types.BlockchainBlock, hash [32]byte) error {
-	if n == nil || n.conf.Storage == nil {
+func broadcastRumor(n *node, inner types.Message) error {
+	if n == nil || n.conf.MessageRegistry == nil {
 		return nil
 	}
-	bs := n.conf.Storage.GetBlockchainStore()
-	if bs == nil {
-		return nil
-	}
-
-	buf, err := blk.Marshal()
+	innerMsg, err := n.conf.MessageRegistry.MarshalMessage(inner)
 	if err != nil {
 		return err
 	}
-	key := hex.EncodeToString(hash[:])
-	bs.Set(key, buf)
-	bs.Set(lastBlockKey, hash[:]) // replace with storage.LastBlockKey if available
-	return nil
+	rm := types.RumorsMessage{
+		Rumors: []types.Rumor{{
+			Origin:   n.conf.Socket.GetAddress(),
+			Sequence: nextSequence(n),
+			Msg:      &innerMsg,
+		}},
+	}
+	outer, err := n.conf.MessageRegistry.MarshalMessage(&rm)
+	if err != nil {
+		return err
+	}
+	return n.Broadcast(outer)
 }
 
-// bytesTo32 copies a slice into a [32]byte (truncating/padding as needed).
-func bytesTo32(b []byte) (out [32]byte) {
-	if len(b) >= 32 {
-		copy(out[:], b[:32])
-	} else {
-		copy(out[:], b)
-	}
-	return out
-}
-
-// quorum = conf.PaxosThreshold(TotalPeers) if set, else N/2+1
-func paxosThreshold(n *node) int {
-	N := n.conf.TotalPeers
-	if N == 0 {
-		N = 1
-	}
-	if n.conf.PaxosThreshold != nil {
-		return n.conf.PaxosThreshold(N)
-	}
-	return int(N/2) + 1
-}
-
-func broadcastRumor(n *node, inner types.Message) error {
-	if n == nil || n.conf.Socket == nil {
+// broadcastDirect sends a transport-level packet for `inner` to all neighbors
+// (outer message = inner's Name(), e.g., paxosaccept).
+func broadcastDirect(n *node, inner types.Message) error {
+	if n == nil || n.conf.MessageRegistry == nil || n.conf.Socket == nil {
 		return nil
 	}
 	my := n.conf.Socket.GetAddress()
 	if my == "" {
 		return nil
 	}
+	tmsg, err := n.conf.MessageRegistry.MarshalMessage(inner)
+	if err != nil {
+		return err
+	}
 
-	// Marshal the inner message
+	// neighbor list from routing table (origin==relay and not me)
+	rs := getRouteState(n)
+	rs.mu.RLock()
+	var neighbors []string
+	for origin, relay := range rs.rt {
+		if origin == relay && origin != my {
+			neighbors = append(neighbors, origin)
+		}
+	}
+	rs.mu.RUnlock()
+
+	for _, dst := range neighbors {
+		h := transport.NewHeader(my, my, dst)
+		pkt := transport.Packet{Header: &h, Msg: &tmsg}
+		_ = n.conf.Socket.Send(dst, pkt, sendTimeout)
+	}
+	// process locally too
+	h := transport.NewHeader(my, my, my)
+	_ = n.conf.MessageRegistry.ProcessPacket(transport.Packet{Header: &h, Msg: &tmsg})
+	return nil
+}
+
+// sendPrivate sends `inner` as a PrivateMessage to a specific destination.
+func sendPrivate(n *node, to string, inner types.Message) error {
+	if to == "" {
+		return nil
+	}
 	innerMsg, err := n.conf.MessageRegistry.MarshalMessage(inner)
 	if err != nil {
 		return err
 	}
-
-	// Wrap in a single rumor with a fresh sequence
-	rm := types.RumorsMessage{
-		Rumors: []types.Rumor{{
-			Origin:   my,
-			Sequence: nextSequence(n),
-			Msg:      &innerMsg,
-		}},
+	pm := types.PrivateMessage{
+		Recipients: map[string]struct{}{to: {}},
+		Msg:        &innerMsg,
 	}
-
-	// Marshal the rumors to a transport.Message, then broadcast it
-	outerMsg, err := n.conf.MessageRegistry.MarshalMessage(&rm)
+	outer, err := n.conf.MessageRegistry.MarshalMessage(&pm)
 	if err != nil {
 		return err
 	}
-	return n.Broadcast(outerMsg)
+	return n.Broadcast(outer)
 }
 
-// ---------- Blockchain helpers ----------
+// ------------------------------
+// Blockchain & TLC helpers
+// ------------------------------
 
 func computeBlockHash(b *types.BlockchainBlock) []byte {
-	// H = sha256(Index || v.Filename || v.Metahash || Prevhash)
 	h := sha256.New()
 	h.Write([]byte(strconv.Itoa(int(b.Index))))
 	h.Write([]byte(b.Value.Filename))
 	h.Write([]byte(b.Value.Metahash))
 	h.Write(b.PrevHash)
-	sum := h.Sum(nil)
-	return sum
+	return h.Sum(nil)
 }
 
-func loadLastBlockHash(n *node) []byte {
+func buildBlock(n *node, step uint64, v types.PaxosValue) *types.BlockchainBlock {
 	bs := n.conf.Storage.GetBlockchainStore()
-	if bs == nil {
-		return nil
+	prev := bs.Get(storage.LastBlockKey)
+	if len(prev) == 0 {
+		prev = make([]byte, 32) // 32 zero bytes for genesis
 	}
-	// The handout suggests keeping a "LastBlockKey" (see tests); use that key.
-	const lastKey = "LastBlockKey"
-	return bs.Get(lastKey)
+	blk := &types.BlockchainBlock{
+		Index:    uint(step),
+		Value:    v,
+		PrevHash: append([]byte(nil), prev...),
+	}
+	blk.Hash = computeBlockHash(blk)
+	return blk
 }
 
-func storeLastBlockHash(n *node, hash []byte) {
+func storeBlock(n *node, b *types.BlockchainBlock) {
 	bs := n.conf.Storage.GetBlockchainStore()
-	if bs == nil {
+	if bs == nil || b == nil {
 		return
-	}
-	const lastKey = "LastBlockKey"
-	bs.Set(lastKey, hash)
-}
-
-func storeBlock(n *node, b *types.BlockchainBlock) error {
-	bs := n.conf.Storage.GetBlockchainStore()
-	if bs == nil {
-		return nil
 	}
 	buf, err := b.Marshal()
 	if err != nil {
-		return err
+		return
 	}
 	key := hex.EncodeToString(b.Hash)
 	bs.Set(key, buf)
-	storeLastBlockHash(n, b.Hash)
-	return nil
+	bs.Set(storage.LastBlockKey, b.Hash)
 }
 
-func buildBlock(n *node, step uint64, val types.PaxosValue) (*types.BlockchainBlock, error) {
-	var prev32 [32]byte
-	prevHash := loadLastBlockHash(n)
-	if prevHash == nil || len(prevHash) == 0 {
-		prevHash = prev32[:]
-	}
-	b := &types.BlockchainBlock{
-		Index:    uint(step),
-		Value:    val,
-		PrevHash: prevHash,
-	}
-	b.Hash = computeBlockHash(b)
-	return b, nil
-}
-
-// ---------- TLC helpers ----------
-
-// Called when we know consensus (threshold of Accepts) for current step.
-func onConsensusForStep(n *node, step uint64, id uint64, val types.PaxosValue) {
+// called when we locally observe quorum of ACCEPTs for (step,id)
+func onConsensusForStep(n *node, step uint64, v types.PaxosValue) {
 	cs := getConsensusState(n)
 	ts := getTLCState(n)
 
-	// 1) Build & store block BEFORE TLC broadcast (per handout)
-	block, err := buildBlock(n, step, val)
-	if err == nil {
-		_ = storeBlock(n, block)
-	}
+	// 1) Build + persist block
+	blk := buildBlock(n, step, v)
+	storeBlock(n, blk)
 
-	// 2) If not already broadcast its TLC for this step, do it once
+	// 2) Ensure we broadcast TLC once for this step
 	cs.mu.Lock()
 	already := cs.tlcBroadcast[step]
 	if !already {
 		cs.tlcBroadcast[step] = true
 	}
 	cs.mu.Unlock()
-
 	if !already {
-		_ = broadcastRumor(n, &types.TLCMessage{
-			Step:  uint(step),
-			Block: *block,
-		})
+		_ = broadcastRumor(n, &types.TLCMessage{Step: uint(step), Block: *blk})
 	}
 
-	// 3) Count TLCs we have (including our own) and advance clock if threshold
-	// We treat our own TLC as "received" too:
-	my := n.conf.Socket.GetAddress()
+	// 3) Count our own TLC towards the step and try to advance
 	ts.mu.Lock()
-	if _, ok := ts.received[step]; !ok {
-		ts.received[step] = make(map[string]types.TLCMessage)
-	}
-	ts.received[step][my] = types.TLCMessage{Step: uint(step), Block: *block}
+	ts.count[step]++
+	ts.last[step] = types.TLCMessage{Step: uint(step), Block: *blk}
 	ts.mu.Unlock()
 
 	tryAdvanceClock(n)
 }
 
-// Try to move TLC forward while we already have quorums (catch-up loop).
+// catch-up loop: while we already have quorum TLCs for current step, finalize and advance
 func tryAdvanceClock(n *node) {
 	cs := getConsensusState(n)
 	ts := getTLCState(n)
 
-	threshold := paxosThreshold(n)
-
+	threshold := computeQuorum(n)
 	for {
 		ts.mu.Lock()
 		step := ts.step
-		cnt := len(ts.received[step])
-		// We also allow advancing if we already broadcasted TLC for this step and collected quorum
+		cnt := ts.count[step]
 		ready := cnt >= threshold
-		var block types.TLCMessage
-		if ready {
-			// pick any TLC for that step to extract block
-			for _, m := range ts.received[step] {
-				block = m
-				break
-			}
-		}
+		msg := ts.last[step]
 		ts.mu.Unlock()
 
 		if !ready {
 			return
 		}
 
-		// 1) Add block to blockchain (already stored by sender; but replicate just in case)
-		_ = storeBlock(n, &block.Block)
-
-		// 2) Update name store with value from block
-		n.conf.Storage.GetNamingStore().Set(block.Block.Value.Filename, []byte(block.Block.Value.Metahash))
-
-		// 3) If we haven't broadcast TLC for this step yet (pure TLC quorum case), do it once
-		cs.mu.Lock()
-		sent := cs.tlcBroadcast[step]
-		cs.mu.Unlock()
-		if !sent {
-			_ = broadcastRumor(n, &types.TLCMessage{
-				Step:  uint(step),
-				Block: block.Block,
-			})
-			cs.mu.Lock()
-			cs.tlcBroadcast[step] = true
-			cs.mu.Unlock()
+		// Persist block (idempotent) and update name store
+		storeBlock(n, &msg.Block)
+		if ns := n.conf.Storage.GetNamingStore(); ns != nil && msg.Block.Value.Filename != "" {
+			ns.Set(msg.Block.Value.Filename, []byte(msg.Block.Value.Metahash))
 		}
 
-		// 4) Advance step
+		// If we haven't broadcast a TLC for this step, do it now (catch-up)
+		cs.mu.Lock()
+		sent := cs.tlcBroadcast[step]
+		if !sent {
+			cs.tlcBroadcast[step] = true
+		}
+		cs.mu.Unlock()
+		if !sent {
+			_ = broadcastRumor(n, &types.TLCMessage{Step: uint(step), Block: msg.Block})
+		}
+
+		// advance instance and reset acceptor
 		ts.mu.Lock()
 		ts.step++
 		ts.mu.Unlock()
 
-		// Loop to catch-up if we already have quorum for the new step
+		resetForNextInstance(n, step+1)
 	}
 }
 
-// Sleep helper for Tag retry
+// proposer retry ticker
 func paxosRetryTicker(d time.Duration) <-chan time.Time {
 	if d <= 0 {
 		d = 2 * time.Second
