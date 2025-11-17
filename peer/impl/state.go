@@ -64,18 +64,29 @@ type srqSeen struct { mu sync.Mutex; seen map[string]struct{} }
 
 
 type consensusState struct {
-	mu          sync.Mutex
-	currStep    uint64
-	maxID       uint64
-	acceptedID  uint64
-	acceptedVal *types.PaxosValue
+        mu          sync.Mutex
+        currStep    uint64
+        maxID       uint64
+        acceptedID  uint64
+        acceptedVal *types.PaxosValue
 
-	// quorum detection for Accepts: step -> id -> count/value
-	acceptCnt map[uint64]map[uint64]int
-	acceptVal map[uint64]map[uint64]types.PaxosValue
+        // quorum detection for Accepts: step -> id -> count/value
+        acceptCnt map[uint64]map[uint64]int
+        acceptVal map[uint64]map[uint64]types.PaxosValue
 
-	// whether we already broadcast TLC for step
-	tlcBroadcast map[uint64]bool
+        // whether we already broadcast TLC for step
+        tlcBroadcast map[uint64]bool
+
+        promise map[uint64]*promiseState
+}
+
+type promiseState struct {
+        id        uint
+        value     types.PaxosValue
+        responders map[string]struct{}
+        highestID uint
+        highestVal *types.PaxosValue
+        proposed  bool
 }
 
 type tlcState struct {
@@ -234,67 +245,103 @@ func registerAckWait(n *node, pktID string) *ackWait {
 }
 
 func stopAckWait(n *node, pktID string) {
-	as := getAckState(n)
-	as.mu.Lock()
-	defer as.mu.Unlock()
-	if aw, ok := as.waits[pktID]; ok {
-		close(aw.stop)
-		delete(as.waits, pktID)
-	}
+        as := getAckState(n)
+        as.mu.Lock()
+        defer as.mu.Unlock()
+        if aw, ok := as.waits[pktID]; ok {
+                close(aw.stop)
+                delete(as.waits, pktID)
+        }
+}
+
+func sendRumorPacket(n *node, my string, rm types.RumorsMessage, dst string) (*ackWait, string) {
+        if dst == "" {
+                return nil, ""
+        }
+
+        tmsg, err := n.conf.MessageRegistry.MarshalMessage(&rm)
+        if err != nil {
+                plog.Warn().Msgf("ackmgr: marshal rumor failed")
+                return nil, ""
+        }
+        hdr := transport.NewHeader(my, my, dst)
+        pkt := transport.Packet{Header: &hdr, Msg: &tmsg}
+
+        aw := registerAckWait(n, pkt.Header.PacketID)
+        if err := n.conf.Socket.Send(dst, pkt, sendTimeout); err != nil {
+                plog.Warn().Msgf("ackmgr: send to %s failed: %v", dst, err)
+                stopAckWait(n, pkt.Header.PacketID)
+                return nil, ""
+        }
+        return aw, pkt.Header.PacketID
+}
+
+func waitAckOrTimeout(n *node, aw *ackWait, pktID string, timeout time.Duration) bool {
+        if aw == nil {
+                return false
+        }
+
+        if timeout == 0 {
+                <-aw.stop
+                return true
+        }
+
+        select {
+        case <-aw.stop:
+                return true
+        case <-time.After(timeout):
+                stopAckWait(n, pktID)
+                return false
+        }
 }
 
 // ============================================================================
 // Rumor ACK and Retries
 // ============================================================================
-func (n *node) manageRumorAckAndRetries(rm types.RumorsMessage, firstDest string) {
-	my := n.conf.Socket.GetAddress()
-	if my == "" {return}
+func (n *node) manageRumorAckAndRetries(rm types.RumorsMessage, firstDest string, firstAw *ackWait, firstPktID string) {
+        my := n.conf.Socket.GetAddress()
+        if my == "" {return}
 
-	timeout := n.conf.AckTimeout
-	if timeout < 0 {timeout = 0}
+        timeout := n.conf.AckTimeout
+        if timeout < 0 {timeout = 0}
 
-	prev := firstDest
-	for {
-		if prev == "" {
-			prev = n.randomNeighborExcept("")
-			if prev == "" {	return }
-		}
+        prev := firstDest
+        aw := firstAw
+        pktID := firstPktID
+        for {
+                if prev == "" {
+                        prev = n.randomNeighborExcept("")
+                        aw = nil
+                        pktID = ""
+                        if prev == "" { return }
+                }
 
-		acked := n.sendRumorAndWaitAckOnce(my, rm, prev, timeout)
-		if acked { return}
+                if aw != nil && pktID != "" {
+                        if waitAckOrTimeout(n, aw, pktID, timeout) { return }
+                        aw = nil
+                        pktID = ""
+                } else {
+                        acked := n.sendRumorAndWaitAckOnce(my, rm, prev, timeout)
+                        if acked { return }
+                }
 
-		prev = n.randomNeighborExcept(prev)
-		if prev == "" { return }
-	}
+                prev = n.randomNeighborExcept(prev)
+                aw = nil
+                pktID = ""
+                if prev == "" { return }
+        }
 }
 
 func (n *node) sendRumorAndWaitAckOnce(
     my string, rm types.RumorsMessage, dst string, timeout time.Duration,
 ) bool {
 
-	tmsg, err := n.conf.MessageRegistry.MarshalMessage(&rm)
-	if err != nil {
-		plog.Warn().Msgf("ackmgr: marshal rumor failed")
-		return false
-	}
-	hdr := transport.NewHeader(my, my, dst)
-	pkt := transport.Packet{Header: &hdr, Msg: &tmsg}
+        aw, pktID := sendRumorPacket(n, my, rm, dst)
+        if aw == nil {
+                return false
+        }
 
-	aw := registerAckWait(n, pkt.Header.PacketID)
-	_ = n.conf.Socket.Send(dst, pkt, sendTimeout)
-
-	if timeout == 0 {
-		<-aw.stop
-		return true
-	}
-
-	select {
-	case <-aw.stop:
-		return true
-	case <-time.After(timeout):
-		stopAckWait(n, pkt.Header.PacketID)
-		return false
-	}
+        return waitAckOrTimeout(n, aw, pktID, timeout)
 }
 
 // ============================================================================
@@ -425,18 +472,19 @@ func markSRQIfNew(n *node, reqID string) bool {
 // getConsensusState returns the Paxos consensus state associated with the node.
 // It initializes one if missing.
 func getConsensusState(n *node) *consensusState {
-	if v, ok := peerConsensus.Load(n); ok {
-		return v.(*consensusState)
-	}
-	cs := &consensusState{
-		acceptCnt:    make(map[uint64]map[uint64]int),
-		acceptVal:    make(map[uint64]map[uint64]types.PaxosValue),
-		tlcBroadcast: make(map[uint64]bool),
-	}
-	if v, loaded := peerConsensus.LoadOrStore(n, cs); loaded {
-		return v.(*consensusState)
-	}
-	return cs
+        if v, ok := peerConsensus.Load(n); ok {
+                return v.(*consensusState)
+        }
+        cs := &consensusState{
+                acceptCnt:    make(map[uint64]map[uint64]int),
+                acceptVal:    make(map[uint64]map[uint64]types.PaxosValue),
+                tlcBroadcast: make(map[uint64]bool),
+                promise:      make(map[uint64]*promiseState),
+        }
+        if v, loaded := peerConsensus.LoadOrStore(n, cs); loaded {
+                return v.(*consensusState)
+        }
+        return cs
 }
 
 

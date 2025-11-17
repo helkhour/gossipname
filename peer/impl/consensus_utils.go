@@ -38,13 +38,14 @@ func getCurrentStep(n *node) uint {
 }
 
 func resetForNextInstance(n *node, newStep uint64) {
-	cs := getConsensusState(n)
-	cs.mu.Lock()
-	cs.currStep = newStep
-	cs.maxID = 0
-	cs.acceptedID = 0
-	cs.acceptedVal = nil
-	cs.mu.Unlock()
+        cs := getConsensusState(n)
+        cs.mu.Lock()
+        cs.currStep = newStep
+        cs.maxID = 0
+        cs.acceptedID = 0
+        cs.acceptedVal = nil
+        cs.promise = make(map[uint64]*promiseState)
+        cs.mu.Unlock()
 }
 
 // ------------------------------
@@ -80,31 +81,70 @@ func recordPropose(n *node, step, id uint, v types.PaxosValue) bool {
     return true
 }
 
+func startPromiseRound(n *node, step, id uint, v types.PaxosValue) {
+        cs := getConsensusState(n)
+        cs.mu.Lock()
+        defer cs.mu.Unlock()
+        if cs.promise == nil {
+                cs.promise = make(map[uint64]*promiseState)
+        }
+        valCopy := v
+        cs.promise[uint64(step)] = &promiseState{
+                id:        id,
+                value:     valCopy,
+                responders: make(map[string]struct{}),
+        }
+}
+
+func recordPromiseAndCheck(n *node, step, id uint, from string, acceptedID uint, acceptedVal *types.PaxosValue) (bool, types.PaxosValue) {
+        cs := getConsensusState(n)
+        cs.mu.Lock()
+        defer cs.mu.Unlock()
+
+        ps := cs.promise[uint64(step)]
+        if ps == nil || ps.id != id || ps.proposed {
+                return false, types.PaxosValue{}
+        }
+
+        if ps.responders == nil {
+                ps.responders = make(map[string]struct{})
+        }
+        if _, seen := ps.responders[from]; !seen {
+                ps.responders[from] = struct{}{}
+        }
+
+        if acceptedVal != nil && acceptedID > ps.highestID {
+                ps.highestID = acceptedID
+                valCopy := *acceptedVal
+                ps.highestVal = &valCopy
+        }
+
+        if len(ps.responders) >= computeQuorum(n) {
+                ps.proposed = true
+                chosen := ps.value
+                if ps.highestVal != nil {
+                        chosen = *ps.highestVal
+                }
+                return true, chosen
+        }
+
+        return false, types.PaxosValue{}
+}
+
 
 // ------------------------------
 // Rumor / direct send helpers
 // ------------------------------
 
 func broadcastRumor(n *node, inner types.Message) error {
-	if n == nil || n.conf.MessageRegistry == nil {
-		return nil
-	}
-	innerMsg, err := n.conf.MessageRegistry.MarshalMessage(inner)
-	if err != nil {
-		return err
-	}
-	rm := types.RumorsMessage{
-		Rumors: []types.Rumor{{
-			Origin:   n.conf.Socket.GetAddress(),
-			Sequence: nextSequence(n),
-			Msg:      &innerMsg,
-		}},
-	}
-	outer, err := n.conf.MessageRegistry.MarshalMessage(&rm)
-	if err != nil {
-		return err
-	}
-	return n.Broadcast(outer)
+        if n == nil || n.conf.MessageRegistry == nil {
+                return nil
+        }
+        innerMsg, err := n.conf.MessageRegistry.MarshalMessage(inner)
+        if err != nil {
+                return err
+        }
+        return n.Broadcast(innerMsg)
 }
 
 // broadcastDirect sends a transport-level packet for `inner` to all neighbors

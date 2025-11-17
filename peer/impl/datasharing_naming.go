@@ -8,20 +8,12 @@ import (
 )
 
 func (n *node) Tag(name, mh string) error {
-	if n == nil || n.conf.Storage == nil {
-		return errors.New("storage is nil")
-	}
-	if name == "" || mh == "" {
-		return errors.New("input is empty")
-	}
+	if n == nil || n.conf.Storage == nil { return errors.New("storage is nil") }
+	if name == "" || mh == "" { return errors.New("input is empty") }
 	ns := n.conf.Storage.GetNamingStore()
-	if ns == nil {
-		return errors.New("naming store is nil")
-	}
+	if ns == nil { return errors.New("naming store is nil") }
 	// reject duplicates locally
-	if ns.Get(name) != nil {
-		return errors.New("name already exists")
-	}
+	if ns.Get(name) != nil { return errors.New("name already exists") }
 
 	// single peer shortcut
 	if n.conf.TotalPeers <= 1 {
@@ -36,37 +28,23 @@ func (n *node) Tag(name, mh string) error {
 	for {
 		step := getCurrentStep(n)
 
-		// -------- Phase 1: PREPARE (rumor) --------
-		prep := &types.PaxosPrepareMessage{
-			Step:   step,
-			ID:     prepareID,
-			Source: my,
-		}
-		if err := broadcastDirect(n, prep); err != nil {
-			return err
-		}
+                // -------- Phase 1: PREPARE (rumor) --------
+                startPromiseRound(n, step, prepareID, value)
+                prep := &types.PaxosPrepareMessage{
+                        Step:   step,
+                        ID:     prepareID,
+                        Source: my,
+                }
+                if err := broadcastRumor(n, prep); err != nil { return err }
 
-		// wait before Phase 2
-		<-paxosRetryTicker(n.conf.PaxosProposerRetry)
-
-		// -------- Phase 2: PROPOSE (rumor) --------
-		prop := &types.PaxosProposeMessage{
-			Step:  step,
-			ID:    prepareID,
-			Value: value,
-		}
-		if err := broadcastDirect(n, prop); err != nil {
-			return err
-		}
-
-		// wait for TLC finalization of this instance (Accepts -> TLC -> advance)
-		deadline := time.Now().Add(n.conf.PaxosProposerRetry)
+                // wait for TLC finalization of this instance (Accepts -> TLC -> advance)
+                retry := n.conf.PaxosProposerRetry
+                if retry <= 0 { retry = 2 * time.Second }
+                deadline := time.Now().Add(retry)
 		for time.Now().Before(deadline) {
 			if getCurrentStep(n) > step {
 				// name store should be updated on TLC advance
-				if b := ns.Get(name); b != nil && string(b) == mh {
-					return nil
-				}
+				if b := ns.Get(name); b != nil && string(b) == mh { return nil }
 				// someone else won; retry on next instance
 				break
 			}
@@ -79,16 +57,10 @@ func (n *node) Tag(name, mh string) error {
 }
 
 func (n *node) Resolve(name string) string {
-	if n == nil || n.conf.Storage == nil {
-		return ""
-	}
+	if n == nil || n.conf.Storage == nil { return "" }
 	ns := n.conf.Storage.GetNamingStore()
-	if ns == nil {
-		return ""
-	}
+	if ns == nil { return "" }
 	b := ns.Get(name)
-	if b == nil {
-		return ""
-	}
+	if b == nil { return "" }
 	return string(b)
 }

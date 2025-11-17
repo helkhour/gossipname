@@ -391,12 +391,27 @@ func (n *node) execPaxosProposeMessage(m types.Message, _ transport.Packet) erro
 
 // --------------------- Paxos PROMISE (proposer-side; optional) ------------------
 
-func (n *node) execPaxosPromiseMessage(m types.Message, _ transport.Packet) error {
-	// Timer-based proposer: nothing to aggregate for HW3.
-	if _, ok := m.(*types.PaxosPromiseMessage); !ok {
-		return xerrors.Errorf("paxos-promise: wrong type")
-	}
-	return nil
+func (n *node) execPaxosPromiseMessage(m types.Message, pkt transport.Packet) error {
+        pm, ok := m.(*types.PaxosPromiseMessage)
+        if !ok {
+                return xerrors.Errorf("paxos-promise: wrong type")
+        }
+
+        from := ""
+        if pkt.Header != nil {
+                from = pkt.Header.Source
+                if from == "" {
+                        from = pkt.Header.RelayedBy
+                }
+        }
+
+        shouldProp, val := recordPromiseAndCheck(n, pm.Step, pm.ID, from, pm.AcceptedID, pm.AcceptedValue)
+        if !shouldProp {
+                return nil
+        }
+
+        prop := types.PaxosProposeMessage{Step: pm.Step, ID: pm.ID, Value: val}
+        return broadcastRumor(n, &prop)
 }
 
 // --------------------- Paxos ACCEPT (proposer quorum detect) --------------------

@@ -54,8 +54,8 @@ func (n *node) processRumors(rumorsMsg *types.RumorsMessage, pkt transport.Packe
 
 
 func (n *node) sendAckToSource(pkt transport.Packet) error {
-	my := n.conf.Socket.GetAddress()
-	if my == "" || pkt.Header == nil || pkt.Header.Source == "" { return nil }
+        my := n.conf.Socket.GetAddress()
+        if my == "" || pkt.Header == nil || pkt.Header.Source == "" { return nil }
 
 	ackMsg := types.AckMessage{
 		AckedPacketID: pkt.Header.PacketID,
@@ -73,10 +73,13 @@ func (n *node) sendAckToSource(pkt transport.Packet) error {
 	}
 	ackPkt := transport.Packet{Header: &h, Msg: &transpMsg}
 
-	if err := n.conf.Socket.Send(pkt.Header.Source, ackPkt, sendTimeout); err != nil {
-		return xerrors.Errorf("rumors callback: failed to send ack: %v", err)
-	}
-	return nil
+        go func(dst string, pkt transport.Packet) {
+                if err := n.conf.Socket.Send(dst, pkt, sendTimeout); err != nil {
+                        plog.Warn().Msgf("rumors callback: failed to send ack: %v", err)
+                }
+        }(pkt.Header.Source, ackPkt)
+
+        return nil
 }
 
 func (n *node) forwardRumorsToRandomNeighbor(rumors types.RumorsMessage, exclude string) {

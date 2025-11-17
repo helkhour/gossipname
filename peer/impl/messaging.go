@@ -1,9 +1,11 @@
 package impl
 
 import (
-	"golang.org/x/xerrors"
-	"go.dedis.ch/cs438/transport"
-	"go.dedis.ch/cs438/types"
+        "math/rand"
+
+        "golang.org/x/xerrors"
+        "go.dedis.ch/cs438/transport"
+        "go.dedis.ch/cs438/types"
 )
 
 func (n *node) Unicast(dest string, msg transport.Message) error {
@@ -51,12 +53,13 @@ func (n *node) Broadcast(msg transport.Message) error {
 	
 	updateStatus(n, my, seq)
 	
-	rumorsMsg := types.RumorsMessage{Rumors: []types.Rumor{rumor}}
+        rumorsMsg := types.RumorsMessage{Rumors: []types.Rumor{rumor}}
 
-	// Start ack/retry manager; it will perform the FIRST send itself.
-	if len(neighbors) > 0 {
-		go n.manageRumorAckAndRetries(rumorsMsg, "") // "" means: pick any neighbor as first
-	}
+        if len(neighbors) > 0 {
+                first := neighbors[rand.Intn(len(neighbors))]
+                aw, pktID := sendRumorPacket(n, my, rumorsMsg, first)
+                go n.manageRumorAckAndRetries(rumorsMsg, first, aw, pktID)
+        }
 
 	// Process embedded message locally
 	header := transport.NewHeader(my, my, my)
