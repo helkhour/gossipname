@@ -31,7 +31,7 @@ func (n *node) execRumorsMessage(m types.Message, pkt transport.Packet) error {
 
 	anyExpected := n.processRumors(rumorsMsg, pkt)
 
-	// we always ACK the rumors packet we just processed.
+	// will delete for HW3, re-run tests.
 	if err := n.sendAckToSource(pkt); err != nil {
 		return err
 	}

@@ -42,7 +42,7 @@ func (n *node) Tag(name, mh string) error {
 			ID:     prepareID,
 			Source: my,
 		}
-		if err := broadcastRumor(n, prep); err != nil {
+		if err := broadcastDirect(n, prep); err != nil {
 			return err
 		}
 
@@ -55,7 +55,7 @@ func (n *node) Tag(name, mh string) error {
 			ID:    prepareID,
 			Value: value,
 		}
-		if err := broadcastRumor(n, prop); err != nil {
+		if err := broadcastDirect(n, prop); err != nil {
 			return err
 		}
 
