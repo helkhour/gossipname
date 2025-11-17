@@ -60,7 +60,7 @@ func recordPrepare(n *node, id uint) (bool, uint, *types.PaxosValue) {
 }
 
 // recordPropose: accept only if proposed id matches maxID
-func recordPropose(n *node, step, id uint, v types.PaxosValue) bool {
+func recordPropose(n *node, id uint, v types.PaxosValue) bool {
 	cs := getConsensusState(n)
 	cs.mu.Lock()
 	defer cs.mu.Unlock()

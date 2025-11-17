@@ -367,7 +367,7 @@ func (n *node) execPaxosProposeMessage(m types.Message, _ transport.Packet) erro
 	if !ok { return xerrors.Errorf("paxos-propose: wrong type") }
 
 	// Accept iff id == maxID for the current step
-	if !recordPropose(n, pp.Step, pp.ID, pp.Value) { return nil }
+	if !recordPropose(n, pp.ID, pp.Value) { return nil }
 
 	// Broadcast ACCEPT **directly** (outer message name = "paxosaccept")
 	acc := types.PaxosAcceptMessage{Step: pp.Step, ID: pp.ID, Value: pp.Value}
