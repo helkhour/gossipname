@@ -91,7 +91,10 @@ func startPromiseRound(n *node, step, id uint, v types.PaxosValue) {
         }
 }
 
-func recordPromiseAndCheck(n *node, step, id uint, from string, acceptedID uint, acceptedVal *types.PaxosValue) (bool, types.PaxosValue) {
+func recordPromiseAndCheck(
+	n *node, step, id uint, from string,
+	acceptedID uint, acceptedVal *types.PaxosValue,
+) (bool, types.PaxosValue) {
         cs := getConsensusState(n)
         cs.mu.Lock()
         defer cs.mu.Unlock()
