@@ -1,6 +1,6 @@
 // consensus_utils.go
 //
-// Utilities for Paxos/TLC/Blockchain adapted to HW3 tests.
+// AI-assited for HW3 debugging and commenting
 
 package impl
 
@@ -8,10 +8,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strconv"
-	"time"
 
 	"go.dedis.ch/cs438/storage"
-	"go.dedis.ch/cs438/transport"
 	"go.dedis.ch/cs438/types"
 )
 
@@ -21,16 +19,14 @@ import (
 
 func computeQuorum(n *node) int {
 	N := n.conf.TotalPeers
-	if N == 0 {
-		N = 1
-	}
+	if N == 0 { N = 1 }
 	if n.conf.PaxosThreshold != nil {
 		return n.conf.PaxosThreshold(N)
 	}
 	return int(N/2) + 1
 }
 
-func getCurrentStep(n *node) uint {
+func  getCurrentStep(n *node) uint {
 	cs := getConsensusState(n)
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
@@ -53,16 +49,12 @@ func resetForNextInstance(n *node, newStep uint64) {
 // ------------------------------
 
 // recordPrepare: only on strictly greater IDs; reject id==0
-func recordPrepare(n *node, step, id uint) (bool, uint, *types.PaxosValue) {
-    if id == 0 {
-        return false, 0, nil
-    }
+func recordPrepare(n *node, id uint) (bool, uint, *types.PaxosValue) {
+    if id == 0 { return false, 0, nil }
     cs := getConsensusState(n)
     cs.mu.Lock()
     defer cs.mu.Unlock()
-    if uint64(id) <= cs.maxID {
-        return false, 0, nil
-    }
+    if uint64(id) <= cs.maxID {  return false, 0, nil }
     cs.maxID = uint64(id)
     return true, uint(cs.acceptedID), cs.acceptedVal
 }
@@ -89,7 +81,7 @@ func startPromiseRound(n *node, step, id uint, v types.PaxosValue) {
         cs.mu.Lock()
         defer cs.mu.Unlock()
         if cs.promise == nil {
-                cs.promise = make(map[uint64]*promiseState)
+            cs.promise = make(map[uint64]*promiseState)
         }
         valCopy := v
         cs.promise[uint64(step)] = &promiseState{
@@ -150,60 +142,17 @@ func broadcastRumor(n *node, inner types.Message) error {
         return n.Broadcast(innerMsg)
 }
 
-// broadcastDirect sends a transport-level packet for `inner` to all neighbors
-// (outer message = inner's Name(), e.g., paxosaccept).
-func broadcastDirect(n *node, inner types.Message) error {
-	if n == nil || n.conf.MessageRegistry == nil || n.conf.Socket == nil {
-		return nil
-	}
-	my := n.conf.Socket.GetAddress()
-	if my == "" {
-		return nil
-	}
-	tmsg, err := n.conf.MessageRegistry.MarshalMessage(inner)
-	if err != nil {
-		return err
-	}
-
-	// neighbor list from routing table (origin==relay and not me)
-	rs := getRouteState(n)
-	rs.mu.RLock()
-	var neighbors []string
-	for origin, relay := range rs.rt {
-		if origin == relay && origin != my {
-			neighbors = append(neighbors, origin)
-		}
-	}
-	rs.mu.RUnlock()
-
-	for _, dst := range neighbors {
-		h := transport.NewHeader(my, my, dst)
-		pkt := transport.Packet{Header: &h, Msg: &tmsg}
-		_ = n.conf.Socket.Send(dst, pkt, sendTimeout)
-	}
-	// process locally too
-	h := transport.NewHeader(my, my, my)
-	_ = n.conf.MessageRegistry.ProcessPacket(transport.Packet{Header: &h, Msg: &tmsg})
-	return nil
-}
-
 // sendPrivate sends `inner` as a PrivateMessage to a specific destination.
 func sendPrivate(n *node, to string, inner types.Message) error {
-	if to == "" {
-		return nil
-	}
+	if to == "" { return nil }
 	innerMsg, err := n.conf.MessageRegistry.MarshalMessage(inner)
-	if err != nil {
-		return err
-	}
+	if err != nil { return err }
 	pm := types.PrivateMessage{
 		Recipients: map[string]struct{}{to: {}},
 		Msg:        &innerMsg,
 	}
 	outer, err := n.conf.MessageRegistry.MarshalMessage(&pm)
-	if err != nil {
-		return err
-	}
+	if err != nil { return err }
 	return n.Broadcast(outer)
 }
 
@@ -237,13 +186,9 @@ func buildBlock(n *node, step uint64, v types.PaxosValue) *types.BlockchainBlock
 
 func storeBlock(n *node, b *types.BlockchainBlock) {
 	bs := n.conf.Storage.GetBlockchainStore()
-	if bs == nil || b == nil {
-		return
-	}
+	if bs == nil || b == nil { return }
 	buf, err := b.Marshal()
-	if err != nil {
-		return
-	}
+	if err != nil { return }
 	key := hex.EncodeToString(b.Hash)
 	bs.Set(key, buf)
 	bs.Set(storage.LastBlockKey, b.Hash)
@@ -299,9 +244,7 @@ func tryAdvanceClock(n *node) {
 		msg := ts.last[step]
 		ts.mu.Unlock()
 
-		if !ready {
-			return
-		}
+		if !ready { return }
 
 		// Persist block (idempotent) and update name store
 		storeBlock(n, &msg.Block)
@@ -332,10 +275,3 @@ func tryAdvanceClock(n *node) {
 	}
 }
 
-// proposer retry ticker
-func paxosRetryTicker(d time.Duration) <-chan time.Time {
-	if d <= 0 {
-		d = 2 * time.Second
-	}
-	return time.NewTimer(d).C
-}

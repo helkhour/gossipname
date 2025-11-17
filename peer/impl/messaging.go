@@ -1,3 +1,6 @@
+
+// AI-assited for HW3 debugging and commenting
+
 package impl
 
 import (
@@ -7,6 +10,7 @@ import (
         "go.dedis.ch/cs438/transport"
         "go.dedis.ch/cs438/types"
 )
+
 
 func (n *node) Unicast(dest string, msg transport.Message) error {
         if dest == "" { return xerrors.Errorf("unicast: empty destination") }

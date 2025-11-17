@@ -3,6 +3,7 @@
 // This file manages peer state and provides concurrency-safe getters, setters and protocol helpers.
 //
 
+// AI-assited for HW3 debugging and commenting
 package impl
 
 import (
@@ -28,11 +29,11 @@ var (
 	peerAcks    sync.Map // map[*node]*ackState
 	peerData    sync.Map // map[*node]*dataState
 	peerSearch  sync.Map // map[*node]*searchState
-    peerCatalog sync.Map // map[*node]*catalogState
+        peerCatalog sync.Map // map[*node]*catalogState
 	peerSeenDRQ sync.Map // map[*node]*seenSet for DataRequest dedup
 	peerSeenSRQ sync.Map // map[*node]*seenSet for SearchRequest dedup
-    peerConsensus sync.Map // map[*node]*consensusState
-    peerTLC       sync.Map // map[*node]*tlcState
+        peerConsensus sync.Map // map[*node]*consensusState
+        peerTLC       sync.Map // map[*node]*tlcState
 )
 
 

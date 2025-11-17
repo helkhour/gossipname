@@ -55,6 +55,7 @@ type Messaging interface {
 //	Table[myAddr] = myAddr.
 //
 // Table[C] = B means that to reach C, message must be sent to B, the relay.
+
 type RoutingTable map[string]string
 
 func (r RoutingTable) String() string {

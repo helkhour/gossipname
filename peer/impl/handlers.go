@@ -5,6 +5,7 @@
 // Each handler performs minimal validation and delegates the core protocol logic
 // to helper functions in handlers_helper.go or state.go.
 
+// AI-assited for HW3 debugging and commenting
 package impl
 
 import (
@@ -337,29 +338,18 @@ func (n *node) execSearchRequestMessage(m types.Message, pkt transport.Packet) e
 
 func (n *node) execPaxosPrepareMessage(m types.Message, pkt transport.Packet) error {
 	pm, ok := m.(*types.PaxosPrepareMessage)
-	if !ok {
-		return xerrors.Errorf("paxos-prepare: wrong type")
-	}
+	if !ok { return xerrors.Errorf("paxos-prepare: wrong type") }
 
-	// Only process the current step
-	if uint64(pm.Step) != uint64(getCurrentStep(n)) {
-		return nil
-	}
+	// Only process    current step -> check if current step field matches logical clock 
+	if uint64(pm.Step) != uint64(getCurrentStep(n)) { return nil }
 
-	// Phase 1 rule: promise if id >= maxID (re-promise on ==), raise ceiling only on >
-	okID, prevID, prevVal := recordPrepare(n, pm.Step, pm.ID)
-	if !okID {
-		return nil
-	}
+	// Phase 1 rule: ignore if not message id >= maxID (re-promise on ==), raise ceiling only on >
+	okID, prevID, prevVal := recordPrepare(n, pm.ID)
+	if !okID { return nil }
 
-	// Reply PROMISE back to the proposer (prefer explicit source, fallback to packet header)
+	// Reply PROMISE back to the proposer
 	dst := pm.Source
-	if dst == "" && pkt.Header != nil {
-		dst = pkt.Header.Source
-	}
-	if dst == "" {
-		return nil
-	}
+	if dst == "" && pkt.Header != nil { dst = pkt.Header.Source }
 
 	prom := types.PaxosPromiseMessage{
 		Step:          pm.Step,
@@ -374,20 +364,14 @@ func (n *node) execPaxosPrepareMessage(m types.Message, pkt transport.Packet) er
 
 func (n *node) execPaxosProposeMessage(m types.Message, _ transport.Packet) error {
 	pp, ok := m.(*types.PaxosProposeMessage)
-	if !ok {
-		return xerrors.Errorf("paxos-propose: wrong type")
-	}
+	if !ok { return xerrors.Errorf("paxos-propose: wrong type") }
 
 	// Accept iff id == maxID for the current step
-	if !recordPropose(n, pp.Step, pp.ID, pp.Value) {
-		return nil
-	}
+	if !recordPropose(n, pp.Step, pp.ID, pp.Value) { return nil }
 
 	// Broadcast ACCEPT **directly** (outer message name = "paxosaccept")
 	acc := types.PaxosAcceptMessage{Step: pp.Step, ID: pp.ID, Value: pp.Value}
-	if err := broadcastRumor(n, &acc); err != nil {
-		return err
-	}
+	if err := broadcastRumor(n, &acc); err != nil { return err }
 	return nil
 }
 
@@ -395,9 +379,7 @@ func (n *node) execPaxosProposeMessage(m types.Message, _ transport.Packet) erro
 
 func (n *node) execPaxosPromiseMessage(m types.Message, pkt transport.Packet) error {
 	pm, ok := m.(*types.PaxosPromiseMessage)
-	if !ok {
-		return xerrors.Errorf("paxos-promise: wrong type")
-	}
+	if !ok { return xerrors.Errorf("paxos-promise: wrong type" ) }
 
 	from := ""
 	if pkt.Header != nil {
@@ -408,9 +390,7 @@ func (n *node) execPaxosPromiseMessage(m types.Message, pkt transport.Packet) er
 	}
 
 	shouldProp, val := recordPromiseAndCheck(n, pm.Step, pm.ID, from, pm.AcceptedID, pm.AcceptedValue)
-	if !shouldProp {
-		return nil
-	}
+	if !shouldProp { return nil }
 
 	prop := types.PaxosProposeMessage{Step: pm.Step, ID: pm.ID, Value: val}
 	return broadcastRumor(n, &prop)
@@ -420,9 +400,7 @@ func (n *node) execPaxosPromiseMessage(m types.Message, pkt transport.Packet) er
 
 func (n *node) execPaxosAcceptMessage(m types.Message, _ transport.Packet) error {
 	am, ok := m.(*types.PaxosAcceptMessage)
-	if !ok {
-		return xerrors.Errorf("paxos-accept: wrong type")
-	}
+	if !ok { return xerrors.Errorf("paxos-accept: wrong type") }
 
 	cs := getConsensusState(n)
 	cs.mu.Lock()
@@ -458,7 +436,7 @@ func (n *node) execTLCMessage(m types.Message, pkt transport.Packet) error {
 		return xerrors.Errorf("tlc: wrong type")
 	}
 
-	// Count TLC messages for this step (tests count messages, not unique senders)
+	// Count TLC messages for this step
 	ts := getTLCState(n)
 	from := ""
 	if pkt.Header != nil {
@@ -476,7 +454,7 @@ func (n *node) execTLCMessage(m types.Message, pkt transport.Packet) error {
 	ts.last[step] = *tm // keep a representative TLC to extract the block
 	ts.mu.Unlock()
 
-	// Try to finalize the step (persist block, update naming store, (re)broadcast TLC if needed, advance)
+	// we try to finalize the step (persist block, update naming store, (re)broadcast TLC if needed, advance)
 	tryAdvanceClock(n)
 	return nil
 }

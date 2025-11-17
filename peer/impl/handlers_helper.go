@@ -9,6 +9,9 @@
 //
 // These functions are the "protocol engine" behind the lightweight handlers.
 
+
+// AI-assited for HW3 debugging and commenting
+
 package impl
 
 import (
