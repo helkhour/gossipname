@@ -95,6 +95,7 @@ type tlcState struct {
 	count       map[uint64]int               // step -> number of TLC messages seen
 	last        map[uint64]types.TLCMessage  // step -> representative TLC
 	broadcasted map[uint64]bool
+	seen        map[uint64]map[string]struct{}
 }
 
 // ============================================================================
@@ -498,6 +499,7 @@ func getTLCState(n *node) *tlcState {
 		count:       make(map[uint64]int),
 		last:        make(map[uint64]types.TLCMessage),
 		broadcasted: make(map[uint64]bool),
+		seen:        make(map[uint64]map[string]struct{}),
 	}
 	if v, loaded := peerTLC.LoadOrStore(n, ts); loaded {
 		return v.(*tlcState)

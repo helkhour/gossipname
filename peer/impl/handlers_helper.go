@@ -41,7 +41,15 @@ func (n *node) processRumors(rumorsMsg *types.RumorsMessage, pkt transport.Packe
 		updateStatus(n, rumor.Origin, rumor.Sequence)
 
 		if rumor.Msg != nil {
-			newPkt := transport.Packet{Header: pkt.Header, Msg: rumor.Msg}
+			var innerHeader *transport.Header
+			if pkt.Header != nil {
+				h := *pkt.Header
+				if rumor.Origin != "" {
+					h.Source = rumor.Origin
+				}
+				innerHeader = &h
+			}
+			newPkt := transport.Packet{Header: innerHeader, Msg: rumor.Msg}
 			_ = n.conf.MessageRegistry.ProcessPacket(newPkt)
 
 			// Store for anti-entropy catch-up.

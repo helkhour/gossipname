@@ -377,7 +377,7 @@ func (n *node) execPaxosProposeMessage(m types.Message, _ transport.Packet) erro
 	if !ok {
 		return xerrors.Errorf("paxos-propose: wrong type")
 	}
-	
+
 	// Accept iff id == maxID for the current step
 	if !recordPropose(n, pp.Step, pp.ID, pp.Value) {
 		return nil
@@ -385,33 +385,35 @@ func (n *node) execPaxosProposeMessage(m types.Message, _ transport.Packet) erro
 
 	// Broadcast ACCEPT **directly** (outer message name = "paxosaccept")
 	acc := types.PaxosAcceptMessage{Step: pp.Step, ID: pp.ID, Value: pp.Value}
-	if err := broadcastRumor(n, &acc); err != nil { return err }
+	if err := broadcastRumor(n, &acc); err != nil {
+		return err
+	}
 	return nil
 }
 
 // --------------------- Paxos PROMISE (proposer-side; optional) ------------------
 
 func (n *node) execPaxosPromiseMessage(m types.Message, pkt transport.Packet) error {
-        pm, ok := m.(*types.PaxosPromiseMessage)
-        if !ok {
-                return xerrors.Errorf("paxos-promise: wrong type")
-        }
+	pm, ok := m.(*types.PaxosPromiseMessage)
+	if !ok {
+		return xerrors.Errorf("paxos-promise: wrong type")
+	}
 
-        from := ""
-        if pkt.Header != nil {
-                from = pkt.Header.Source
-                if from == "" {
-                        from = pkt.Header.RelayedBy
-                }
-        }
+	from := ""
+	if pkt.Header != nil {
+		from = pkt.Header.Source
+		if from == "" {
+			from = pkt.Header.RelayedBy
+		}
+	}
 
-        shouldProp, val := recordPromiseAndCheck(n, pm.Step, pm.ID, from, pm.AcceptedID, pm.AcceptedValue)
-        if !shouldProp {
-                return nil
-        }
+	shouldProp, val := recordPromiseAndCheck(n, pm.Step, pm.ID, from, pm.AcceptedID, pm.AcceptedValue)
+	if !shouldProp {
+		return nil
+	}
 
-        prop := types.PaxosProposeMessage{Step: pm.Step, ID: pm.ID, Value: val}
-        return broadcastRumor(n, &prop)
+	prop := types.PaxosProposeMessage{Step: pm.Step, ID: pm.ID, Value: val}
+	return broadcastRumor(n, &prop)
 }
 
 // --------------------- Paxos ACCEPT (proposer quorum detect) --------------------
@@ -450,7 +452,7 @@ func (n *node) execPaxosAcceptMessage(m types.Message, _ transport.Packet) error
 
 // --------------------- TLC (finalize & catch-up) --------------------------------
 
-func (n *node) execTLCMessage(m types.Message, _ transport.Packet) error {
+func (n *node) execTLCMessage(m types.Message, pkt transport.Packet) error {
 	tm, ok := m.(*types.TLCMessage)
 	if !ok {
 		return xerrors.Errorf("tlc: wrong type")
@@ -458,9 +460,20 @@ func (n *node) execTLCMessage(m types.Message, _ transport.Packet) error {
 
 	// Count TLC messages for this step (tests count messages, not unique senders)
 	ts := getTLCState(n)
+	from := ""
+	if pkt.Header != nil {
+		from = pkt.Header.Source
+	}
+	step := uint64(tm.Step)
 	ts.mu.Lock()
-	ts.count[uint64(tm.Step)]++
-	ts.last[uint64(tm.Step)] = *tm // keep a representative TLC to extract the block
+	if ts.seen[step] == nil {
+		ts.seen[step] = make(map[string]struct{})
+	}
+	if _, seen := ts.seen[step][from]; !seen {
+		ts.seen[step][from] = struct{}{}
+		ts.count[step]++
+	}
+	ts.last[step] = *tm // keep a representative TLC to extract the block
 	ts.mu.Unlock()
 
 	// Try to finalize the step (persist block, update naming store, (re)broadcast TLC if needed, advance)

@@ -35,11 +35,15 @@ func (n *node) Tag(name, mh string) error {
                         ID:     prepareID,
                         Source: my,
                 }
-                if err := broadcastRumor(n, prep); err != nil { return err }
+                if err := broadcastRumor(n, prep); err != nil {
+                        return err
+                }
 
                 // wait for TLC finalization of this instance (Accepts -> TLC -> advance)
                 retry := n.conf.PaxosProposerRetry
-                if retry <= 0 { retry = 2 * time.Second }
+                if retry <= 0 {
+                        retry = 2 * time.Second
+                }
                 deadline := time.Now().Add(retry)
 		for time.Now().Before(deadline) {
 			if getCurrentStep(n) > step {

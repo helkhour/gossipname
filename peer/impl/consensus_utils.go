@@ -69,16 +69,19 @@ func recordPrepare(n *node, step, id uint) (bool, uint, *types.PaxosValue) {
 
 // recordPropose: accept only if proposed id matches maxID
 func recordPropose(n *node, step, id uint, v types.PaxosValue) bool {
-    cs := getConsensusState(n)
-    cs.mu.Lock()
-    defer cs.mu.Unlock()
-    if uint64(id) != cs.maxID {
-        return false
-    }
-    cs.acceptedID = uint64(id)
-    valCopy := v
-    cs.acceptedVal = &valCopy
-    return true
+	cs := getConsensusState(n)
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if uint64(id) != cs.maxID {
+		return false
+	}
+	if cs.acceptedVal != nil && cs.acceptedID == uint64(id) {
+		return false
+	}
+	cs.acceptedID = uint64(id)
+	valCopy := v
+	cs.acceptedVal = &valCopy
+	return true
 }
 
 func startPromiseRound(n *node, step, id uint, v types.PaxosValue) {
@@ -251,9 +254,8 @@ func onConsensusForStep(n *node, step uint64, v types.PaxosValue) {
 	cs := getConsensusState(n)
 	ts := getTLCState(n)
 
-	// 1) Build + persist block
+	// 1) Build block for this step (persisted when TLC quorum finalizes)
 	blk := buildBlock(n, step, v)
-	storeBlock(n, blk)
 
 	// 2) Ensure we broadcast TLC once for this step
 	cs.mu.Lock()
@@ -268,7 +270,15 @@ func onConsensusForStep(n *node, step uint64, v types.PaxosValue) {
 
 	// 3) Count our own TLC towards the step and try to advance
 	ts.mu.Lock()
-	ts.count[step]++
+	if ts.seen[step] == nil {
+		ts.seen[step] = make(map[string]struct{})
+	}
+	if my := n.conf.Socket.GetAddress(); my != "" {
+		if _, seen := ts.seen[step][my]; !seen {
+			ts.seen[step][my] = struct{}{}
+			ts.count[step]++
+		}
+	}
 	ts.last[step] = types.TLCMessage{Step: uint(step), Block: *blk}
 	ts.mu.Unlock()
 
@@ -312,6 +322,9 @@ func tryAdvanceClock(n *node) {
 
 		// advance instance and reset acceptor
 		ts.mu.Lock()
+		delete(ts.count, step)
+		delete(ts.last, step)
+		delete(ts.seen, step)
 		ts.step++
 		ts.mu.Unlock()
 
