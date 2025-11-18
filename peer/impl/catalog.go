@@ -1,29 +1,33 @@
 package impl
 
 import (
-    "go.dedis.ch/cs438/peer"
-	"golang.org/x/xerrors"
 	"math/rand"
-)
 
+	"go.dedis.ch/cs438/peer"
+	"golang.org/x/xerrors"
+)
 
 // UpdateCatalog implements peer.DataSharing.
 func (n *node) UpdateCatalog(key string, addr string) {
-    if key == "" || addr == "" || n == nil || n.conf.Socket == nil { return  }
-    my := n.conf.Socket.GetAddress()
-    if my == "" || addr == my { return }
+	if key == "" || addr == "" || n == nil || n.conf.Socket == nil {
+		return
+	}
+	my := n.conf.Socket.GetAddress()
+	if my == "" || addr == my {
+		return
+	}
 
-    cs := getCatalogState(n)
+	cs := getCatalogState(n)
 
-    cs.mu.Lock()
-    defer cs.mu.Unlock()
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
 
-    set, ok := cs.cat[key]
-    if !ok {
-        set = make(map[string]struct{})
-        cs.cat[key] = set
-    }
-    set[addr] = struct{}{}
+	set, ok := cs.cat[key]
+	if !ok {
+		set = make(map[string]struct{})
+		cs.cat[key] = set
+	}
+	set[addr] = struct{}{}
 }
 
 // GetCatalog implements peer.DataSharing.
@@ -46,17 +50,24 @@ func (n *node) GetCatalog() peer.Catalog {
 }
 
 func (n *node) pickCatalogPeer(key string) (string, error) {
-	cat := n.GetCatalog() 
-	peers, ok := cat[key]
+	cs := getCatalogState(n)
+	cs.mu.RLock()
+	defer cs.mu.RUnlock()
+
+	peers, ok := cs.cat[key]
 	if !ok || len(peers) == 0 {
 		return "", xerrors.Errorf("catalog: no entry for key %s", key)
 	}
-	
-	list := make([]string, 0, len(peers))
-	for p := range peers {
-		list = append(list, p)
+
+	target := rand.Intn(len(peers))
+	for addr := range peers {
+		if target == 0 {
+			return addr, nil
+		}
+		target--
 	}
-	return list[rand.Intn(len(list))], nil
+
+	return "", xerrors.Errorf("catalog: failed to pick peer for key %s", key)
 }
 
 func (n *node) removeCatalogPeer(key, p string) {
