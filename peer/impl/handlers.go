@@ -436,25 +436,37 @@ func (n *node) execTLCMessage(m types.Message, pkt transport.Packet) error {
 		return xerrors.Errorf("tlc: wrong type")
 	}
 
+	threshold := computeQuorum(n)
 	// Count TLC messages for this step
 	ts := getTLCState(n)
 	from := ""
 	if pkt.Header != nil {
 		from = pkt.Header.Source
+		if from == "" {
+			from = pkt.Header.RelayedBy
+		}
 	}
 	step := uint64(tm.Step)
 	ts.mu.Lock()
+	if step < ts.step {
+		ts.mu.Unlock()
+		return nil
+	}
 	if ts.seen[step] == nil {
 		ts.seen[step] = make(map[string]struct{})
 	}
+	prevCnt := ts.count[step]
 	if _, seen := ts.seen[step][from]; !seen {
 		ts.seen[step][from] = struct{}{}
 		ts.count[step]++
 	}
 	ts.last[step] = *tm // keep a representative TLC to extract the block
+	ready := step == ts.step && prevCnt < threshold && ts.count[step] >= threshold
 	ts.mu.Unlock()
 
-	// we try to finalize the step (persist block, update naming store, (re)broadcast TLC if needed, advance)
-	tryAdvanceClock(n)
+	if ready {
+		// we try to finalize the step (persist block, update naming store, (re)broadcast TLC if needed, advance)
+		tryAdvanceClock(n)
+	}
 	return nil
 }

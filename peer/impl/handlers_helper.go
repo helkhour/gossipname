@@ -240,14 +240,18 @@ func (n *node) randomNeighborExcept(exclude string) string {
 	rs.mu.RLock()
 	defer rs.mu.RUnlock()
 
-	var nbrs []string
+	count := 0
+	var pick string
 	for origin, relay := range rs.rt {
-		if origin == relay && origin != my && origin != exclude {
-			nbrs = append(nbrs, origin)
+		if origin != relay || origin == my || origin == exclude {
+			continue
+		}
+		count++
+		if rand.Intn(count) == 0 {
+			pick = origin
 		}
 	}
-	if len(nbrs) == 0 { return "" }
-	return nbrs[rand.Intn(len(nbrs))]
+	return pick
 }
 
 
