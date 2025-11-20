@@ -322,51 +322,10 @@ func stopAckWait(n *node, pktID string) {
 	}
 }
 
-func sendRumorPacket(n *node, my string, rm types.RumorsMessage, dst string) (*ackWait, string) {
-	if dst == "" {
-		return nil, ""
-	}
-
-	tmsg, err := n.conf.MessageRegistry.MarshalMessage(&rm)
-	if err != nil {
-		plog.Warn().Msgf("ackmgr: marshal rumor failed")
-		return nil, ""
-	}
-	hdr := transport.NewHeader(my, my, dst)
-	pkt := transport.Packet{Header: &hdr, Msg: &tmsg}
-
-	aw := registerAckWait(n, pkt.Header.PacketID)
-	if err := n.conf.Socket.Send(dst, pkt, sendTimeout); err != nil {
-		plog.Warn().Msgf("ackmgr: send to %s failed: %v", dst, err)
-		stopAckWait(n, pkt.Header.PacketID)
-		return nil, ""
-	}
-	return aw, pkt.Header.PacketID
-}
-
-func waitAckOrTimeout(n *node, aw *ackWait, pktID string, timeout time.Duration) bool {
-	if aw == nil {
-		return false
-	}
-
-	if timeout == 0 {
-		<-aw.stop
-		return true
-	}
-
-	select {
-	case <-aw.stop:
-		return true
-	case <-time.After(timeout):
-		stopAckWait(n, pktID)
-		return false
-	}
-}
-
 // ============================================================================
 // Rumor ACK and Retries
 // ============================================================================
-func (n *node) manageRumorAckAndRetries(rm types.RumorsMessage, firstDest string, firstAw *ackWait, firstPktID string) {
+func (n *node) manageRumorAckAndRetries(rm types.RumorsMessage, firstDest string) {
 	my := n.conf.Socket.GetAddress()
 	if my == "" {
 		return
@@ -378,31 +337,20 @@ func (n *node) manageRumorAckAndRetries(rm types.RumorsMessage, firstDest string
 	}
 
 	prev := firstDest
-	aw := firstAw
-	pktID := firstPktID
 	for {
 		if prev == "" {
 			prev = n.randomNeighborExcept("")
-			aw = nil
-			pktID = ""
 			if prev == "" {
 				return
 			}
 		}
 
-		if aw != nil && pktID != "" {
-			if waitAckOrTimeout(n, aw, pktID, timeout) {
-				return
-			}
-		} else {
-			acked := n.sendRumorAndWaitAckOnce(my, rm, prev, timeout)
-			if acked {
-				return
-			}
+		acked := n.sendRumorAndWaitAckOnce(my, rm, prev, timeout)
+		if acked {
+			return
 		}
+
 		prev = n.randomNeighborExcept(prev)
-		aw = nil
-		pktID = ""
 		if prev == "" {
 			return
 		}
@@ -413,12 +361,29 @@ func (n *node) sendRumorAndWaitAckOnce(
 	my string, rm types.RumorsMessage, dst string, timeout time.Duration,
 ) bool {
 
-	aw, pktID := sendRumorPacket(n, my, rm, dst)
-	if aw == nil {
+	tmsg, err := n.conf.MessageRegistry.MarshalMessage(&rm)
+	if err != nil {
+		plog.Warn().Msgf("ackmgr: marshal rumor failed")
 		return false
 	}
+	hdr := transport.NewHeader(my, my, dst)
+	pkt := transport.Packet{Header: &hdr, Msg: &tmsg}
 
-	return waitAckOrTimeout(n, aw, pktID, timeout)
+	aw := registerAckWait(n, pkt.Header.PacketID)
+	_ = n.conf.Socket.Send(dst, pkt, sendTimeout)
+
+	if timeout == 0 {
+		<-aw.stop
+		return true
+	}
+
+	select {
+	case <-aw.stop:
+		return true
+	case <-time.After(timeout):
+		stopAckWait(n, pkt.Header.PacketID)
+		return false
+	}
 }
 
 // ============================================================================

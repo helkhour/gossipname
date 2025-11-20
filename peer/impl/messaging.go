@@ -1,42 +1,52 @@
-
 // AI-assited for HW3 debugging and commenting
 
 package impl
 
 import (
-        "math/rand"
-
-        "golang.org/x/xerrors"
-        "go.dedis.ch/cs438/transport"
-        "go.dedis.ch/cs438/types"
+	"go.dedis.ch/cs438/transport"
+	"go.dedis.ch/cs438/types"
+	"golang.org/x/xerrors"
 )
 
-
 func (n *node) Unicast(dest string, msg transport.Message) error {
-        if dest == "" { return xerrors.Errorf("unicast: empty destination") }
-        if n.conf.Socket == nil {  return xerrors.Errorf("unicast: nil socket")}
+	if dest == "" {
+		return xerrors.Errorf("unicast: empty destination")
+	}
+	if n.conf.Socket == nil {
+		return xerrors.Errorf("unicast: nil socket")
+	}
 
-        my := n.conf.Socket.GetAddress()
-        if my == "" { return xerrors.Errorf("unicast: empty local address")}
+	my := n.conf.Socket.GetAddress()
+	if my == "" {
+		return xerrors.Errorf("unicast: empty local address")
+	}
 
-        next := nextHopFor(n, dest)
-        if next == "" { return xerrors.Errorf("unicast: no route to destination ")}
+	next := nextHopFor(n, dest)
+	if next == "" {
+		return xerrors.Errorf("unicast: no route to destination ")
+	}
 
-        hdr := transport.NewHeader(my, my, dest)
-        pkt := transport.Packet{Header: &hdr, Msg: &msg}
+	hdr := transport.NewHeader(my, my, dest)
+	pkt := transport.Packet{Header: &hdr, Msg: &msg}
 
-        if err := n.conf.Socket.Send(next, pkt, sendTimeout); err != nil {
-                return xerrors.Errorf("unicast: send via  socket failed")
-        }
-        return nil
+	if err := n.conf.Socket.Send(next, pkt, sendTimeout); err != nil {
+		return xerrors.Errorf("unicast: send via  socket failed")
+	}
+	return nil
 }
 
 func (n *node) Broadcast(msg transport.Message) error {
-	if n.conf.Socket == nil { return xerrors.Errorf("broadcast: nil socket") }
-	if n.conf.MessageRegistry == nil { return xerrors.Errorf("broadcast: nil message registry") }
+	if n.conf.Socket == nil {
+		return xerrors.Errorf("broadcast: nil socket")
+	}
+	if n.conf.MessageRegistry == nil {
+		return xerrors.Errorf("broadcast: nil message registry")
+	}
 
 	my := n.conf.Socket.GetAddress()
-	if my == "" { return xerrors.Errorf("broadcast: empty local address") }
+	if my == "" {
+		return xerrors.Errorf("broadcast: empty local address")
+	}
 
 	rs := getRouteState(n)
 	rs.mu.RLock()
@@ -54,16 +64,15 @@ func (n *node) Broadcast(msg transport.Message) error {
 	rumor := types.Rumor{Origin: my, Sequence: seq, Msg: &msg}
 
 	putRumor(n, my, seq, &msg)
-	
-	updateStatus(n, my, seq)
-	
-        rumorsMsg := types.RumorsMessage{Rumors: []types.Rumor{rumor}}
 
-        if len(neighbors) > 0 {
-                first := neighbors[rand.Intn(len(neighbors))]
-                aw, pktID := sendRumorPacket(n, my, rumorsMsg, first)
-                go n.manageRumorAckAndRetries(rumorsMsg, first, aw, pktID)
-        }
+	updateStatus(n, my, seq)
+
+	rumorsMsg := types.RumorsMessage{Rumors: []types.Rumor{rumor}}
+
+	if len(neighbors) > 0 {
+		// Start ack/retry manager; it will perform the FIRST send itself.
+		go n.manageRumorAckAndRetries(rumorsMsg, "") // "" means: pick any neighbor as first
+	}
 
 	// Process embedded message locally
 	header := transport.NewHeader(my, my, my)
