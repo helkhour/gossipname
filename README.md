@@ -37,3 +37,7 @@ using the "routing table" > "add peer" section in the WEB GUI.
 3. Exchange chat messages
 
 <img src="docs/assets/unicast_chat.png" width="500px">
+
+## 📘 NameCoin Documentation
+Full project documentation is available in the **[GitHub Wiki](../../wiki)**.
+
