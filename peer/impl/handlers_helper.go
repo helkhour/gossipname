@@ -225,50 +225,66 @@ func (n *node) sendMissingRumorsTo(dest string, local, remote types.StatusMessag
 
 	// Push missing rumors per origin, in increasing sequence, each in a single RumorsMessage
 	for origin, myLast := range local {
-		theirLast := remote[origin]
-		if myLast <= theirLast {
+		start, ok := n.nextMissingSeq(dest, origin, remote[origin], myLast)
+		if !ok {
 			continue
 		}
-
-		start := theirLast + 1
-		if prev, ok := lastMissingSent(n, dest, origin); ok {
-			grace := n.conf.AckTimeout
-			if grace <= 0 {
-				grace = time.Second
-			}
-			if prev.seq >= start && time.Since(prev.ts) < grace {
-				start = prev.seq + 1
-			}
-		}
-		if start > myLast {
+		rumors := n.buildRumorBatch(origin, start, myLast)
+		if len(rumors) == 0 {
 			continue
 		}
-
-		var toSend []types.Rumor
-		for s := start; s <= myLast; s++ {
-			if inner, ok := getRumor(n, origin, s); ok && inner != nil {
-				toSend = append(toSend, types.Rumor{
-					Origin:   origin,
-					Sequence: s,
-					Msg:      inner,
-				})
-			}
-		}
-
-		rm := types.RumorsMessage{Rumors: toSend}
-		tmsg, err := n.conf.MessageRegistry.MarshalMessage(&rm)
-		if err != nil {
-			plog.Warn().Msgf("sendMissingRumorsTo: marshal failed: %v", err)
-			continue
-		}
-
-		hdr := transport.NewHeader(my, my, dest)
-		pkt := transport.Packet{Header: &hdr, Msg: &tmsg}
-		// direct send to dest (no routing per spec)
-		if err := n.conf.Socket.Send(dest, pkt, sendTimeout); err == nil {
+		if n.sendRumorBatch(my, dest, rumors) == nil {
 			markMissingSent(n, dest, origin, myLast)
 		}
 	}
+}
+
+func (n *node) nextMissingSeq(dest, origin string, theirLast, myLast uint) (uint, bool) {
+	if myLast <= theirLast {
+		return 0, false
+	}
+	start := theirLast + 1
+	if prev, ok := lastMissingSent(n, dest, origin); ok {
+		grace := n.conf.AckTimeout
+		if grace <= 0 {
+			grace = time.Second
+		}
+		if prev.seq >= start && time.Since(prev.ts) < grace {
+			start = prev.seq + 1
+		}
+	}
+	if start > myLast {
+		return 0, false
+	}
+	return start, true
+}
+
+func (n *node) buildRumorBatch(origin string, start, end uint) []types.Rumor {
+	var out []types.Rumor
+	for seq := start; seq <= end; seq++ {
+		inner, ok := getRumor(n, origin, seq)
+		if !ok || inner == nil {
+			continue
+		}
+		out = append(out, types.Rumor{
+			Origin:   origin,
+			Sequence: seq,
+			Msg:      inner,
+		})
+	}
+	return out
+}
+
+func (n *node) sendRumorBatch(my, dest string, rumors []types.Rumor) error {
+	rm := types.RumorsMessage{Rumors: rumors}
+	tmsg, err := n.conf.MessageRegistry.MarshalMessage(&rm)
+	if err != nil {
+		plog.Warn().Msgf("sendMissingRumorsTo: marshal failed: %v", err)
+		return err
+	}
+	hdr := transport.NewHeader(my, my, dest)
+	pkt := transport.Packet{Header: &hdr, Msg: &tmsg}
+	return n.conf.Socket.Send(dest, pkt, sendTimeout)
 }
 
 // pick a random neighbor (rt[addr]==addr) excluding 'exclude'
