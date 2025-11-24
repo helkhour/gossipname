@@ -9,36 +9,41 @@
 //
 // These functions are the "protocol engine" behind the lightweight handlers.
 
-
 // AI-assited for HW3 debugging and commenting
 
 package impl
 
 import (
-	"golang.org/x/xerrors"
+	"go.dedis.ch/cs438/peer"
 	"go.dedis.ch/cs438/transport"
 	"go.dedis.ch/cs438/types"
-	"go.dedis.ch/cs438/peer"
-		
-	"time"
-    "github.com/rs/xid"
+	"golang.org/x/xerrors"
+
 	"math/rand"
 	"regexp"
 	"strings"
+	"time"
 
+	"github.com/rs/xid"
 )
 
 func (n *node) processRumors(rumorsMsg *types.RumorsMessage, pkt transport.Packet) bool {
 	anyExpected := false
 
 	for _, rumor := range rumorsMsg.Rumors {
-		if !isExpectedRumor(n, rumor.Origin, rumor.Sequence) {	continue }	
+		if !isExpectedRumor(n, rumor.Origin, rumor.Sequence) {
+			continue
+		}
 		anyExpected = true
 
 		// Routing update for NEW rumor only.
 		relay := pkt.Header.RelayedBy
-		if relay == "" {	relay = pkt.Header.Source }
-		if rumor.Origin != "" && relay != "" {n.SetRoutingEntry(rumor.Origin, relay)}
+		if relay == "" {
+			relay = pkt.Header.Source
+		}
+		if rumor.Origin != "" && relay != "" {
+			n.SetRoutingEntry(rumor.Origin, relay)
+		}
 
 		// Update local status & process embedded message.
 		updateStatus(n, rumor.Origin, rumor.Sequence)
@@ -63,17 +68,20 @@ func (n *node) processRumors(rumorsMsg *types.RumorsMessage, pkt transport.Packe
 	return anyExpected
 }
 
-
 func (n *node) sendAckToSource(pkt transport.Packet) error {
-        my := n.conf.Socket.GetAddress()
-        if my == "" || pkt.Header == nil || pkt.Header.Source == "" { return nil }
+	my := n.conf.Socket.GetAddress()
+	if my == "" || pkt.Header == nil || pkt.Header.Source == "" {
+		return nil
+	}
 
 	ackMsg := types.AckMessage{
 		AckedPacketID: pkt.Header.PacketID,
 		Status:        getStatus(n),
 	}
 	transpMsg, err := n.conf.MessageRegistry.MarshalMessage(&ackMsg)
-	if err != nil {return xerrors.Errorf("rumors callback: failed to marshal ack")}
+	if err != nil {
+		return xerrors.Errorf("rumors callback: failed to marshal ack")
+	}
 
 	h := transport.Header{
 		PacketID:    xid.New().String(),
@@ -84,21 +92,25 @@ func (n *node) sendAckToSource(pkt transport.Packet) error {
 	}
 	ackPkt := transport.Packet{Header: &h, Msg: &transpMsg}
 
-        go func(dst string, pkt transport.Packet) {
-                if err := n.conf.Socket.Send(dst, pkt, sendTimeout); err != nil {
-                        plog.Warn().Msgf("rumors callback: failed to send ack: %v", err)
-                }
-        }(pkt.Header.Source, ackPkt)
+	go func(dst string, pkt transport.Packet) {
+		if err := n.conf.Socket.Send(dst, pkt, sendTimeout); err != nil {
+			plog.Warn().Msgf("rumors callback: failed to send ack: %v", err)
+		}
+	}(pkt.Header.Source, ackPkt)
 
-        return nil
+	return nil
 }
 
 func (n *node) forwardRumorsToRandomNeighbor(rumors types.RumorsMessage, exclude string) {
 	my := n.conf.Socket.GetAddress()
-	if my == "" { return }
+	if my == "" {
+		return
+	}
 
 	dst := n.randomNeighborExcept(exclude)
-	if dst == "" { return }
+	if dst == "" {
+		return
+	}
 
 	tmsg, err := n.conf.MessageRegistry.MarshalMessage(&rumors)
 	if err != nil {
@@ -120,18 +132,20 @@ func (n *node) forwardRumorsToRandomNeighbor(rumors types.RumorsMessage, exclude
 // - Case 4: equal -> ContinueMongering with probability p to a random neighbor != sender
 func (n *node) processStatusFrom(sender string, remote types.StatusMessage) {
 	my := n.conf.Socket.GetAddress()
-	if my == "" { return }
+	if my == "" {
+		return
+	}
 
 	weAhead, theyAhead := n.compareViews(remote)
-    local := getStatus(n)  
+	local := getStatus(n)
 	switch {
 	case weAhead && theyAhead:
 		// Case 3: both have new messages
-		n.sendStatusBack(sender)                 // tell them what we have
-		n.sendMissingRumorsTo(sender, local,remote)   // push what they miss
+		n.sendStatusBack(sender)                     // tell them what we have
+		n.sendMissingRumorsTo(sender, local, remote) // push what they miss
 	case weAhead && !theyAhead:
 		// Case 2: we have rumors they don't
-		n.sendMissingRumorsTo(sender, local,remote) 
+		n.sendMissingRumorsTo(sender, local, remote)
 	case !weAhead && theyAhead:
 		// Case 1: they have rumors we don't
 		n.sendStatusBack(sender)
@@ -140,7 +154,6 @@ func (n *node) processStatusFrom(sender string, remote types.StatusMessage) {
 		n.maybeContinueMongering(sender)
 	}
 }
-
 
 func (n *node) compareViews(remote types.StatusMessage) (weAhead, theyAhead bool) {
 	local := getStatus(n)
@@ -185,28 +198,54 @@ func (n *node) sendStatusBack(dst string) {
 }
 
 func (n *node) maybeContinueMongering(sender string) {
-	if n.conf.ContinueMongering <= 0 { return }
-	if rand.Float64() > n.conf.ContinueMongering { return }
+	if n.conf.ContinueMongering <= 0 {
+		return
+	}
+	if rand.Float64() > n.conf.ContinueMongering {
+		return
+	}
 
 	peer := n.randomNeighborExcept(sender)
-	
-	if peer == "" { return }
-	
+
+	if peer == "" {
+		return
+	}
+
 	n.sendStatusBack(peer)
 }
 
 func (n *node) sendMissingRumorsTo(dest string, local, remote types.StatusMessage) {
-	if dest == "" { return }
+	if dest == "" {
+		return
+	}
 	my := n.conf.Socket.GetAddress()
-	if my == "" { return }
+	if my == "" {
+		return
+	}
 
 	// Push missing rumors per origin, in increasing sequence, each in a single RumorsMessage
 	for origin, myLast := range local {
 		theirLast := remote[origin]
-		if myLast <= theirLast { continue }
+		if myLast <= theirLast {
+			continue
+		}
+
+		start := theirLast + 1
+		if prev, ok := lastMissingSent(n, dest, origin); ok {
+			grace := n.conf.AckTimeout
+			if grace <= 0 {
+				grace = time.Second
+			}
+			if prev.seq >= start && time.Since(prev.ts) < grace {
+				start = prev.seq + 1
+			}
+		}
+		if start > myLast {
+			continue
+		}
 
 		var toSend []types.Rumor
-		for s := theirLast + 1; s <= myLast; s++ {
+		for s := start; s <= myLast; s++ {
 			if inner, ok := getRumor(n, origin, s); ok && inner != nil {
 				toSend = append(toSend, types.Rumor{
 					Origin:   origin,
@@ -226,7 +265,9 @@ func (n *node) sendMissingRumorsTo(dest string, local, remote types.StatusMessag
 		hdr := transport.NewHeader(my, my, dest)
 		pkt := transport.Packet{Header: &hdr, Msg: &tmsg}
 		// direct send to dest (no routing per spec)
-		_ = n.conf.Socket.Send(dest, pkt, sendTimeout)
+		if err := n.conf.Socket.Send(dest, pkt, sendTimeout); err == nil {
+			markMissingSent(n, dest, origin, myLast)
+		}
 	}
 }
 
@@ -254,86 +295,93 @@ func (n *node) randomNeighborExcept(exclude string) string {
 	return pick
 }
 
-
 // --- Search helpers ---
 
 // searchLocalMatches returns FileInfo for names matching re AND whose metafile exists locally.
 // For each file, Chunks marks which chunks are present locally (non-nil) vs missing (nil).
 func (n *node) searchLocalMatches(re *regexp.Regexp) []types.FileInfo {
-    if n.conf.Storage == nil {
-        return nil
-    }
-    ns := n.conf.Storage.GetNamingStore()
-    blob := n.conf.Storage.GetDataBlobStore()
-    if ns == nil || blob == nil {
-        return nil
-    }
+	if n.conf.Storage == nil {
+		return nil
+	}
+	ns := n.conf.Storage.GetNamingStore()
+	blob := n.conf.Storage.GetDataBlobStore()
+	if ns == nil || blob == nil {
+		return nil
+	}
 
-    var out []types.FileInfo
-    ns.ForEach(func(name string, v []byte) bool {
-        if !re.MatchString(name) || len(v) == 0 {
-            return true
-        }
-        metahash := string(v)
-        meta := blob.Get(metahash)
-        if meta == nil {
-            return true // only include if metafile is local
-        }
+	var out []types.FileInfo
+	ns.ForEach(func(name string, v []byte) bool {
+		if !re.MatchString(name) || len(v) == 0 {
+			return true
+		}
+		metahash := string(v)
+		meta := blob.Get(metahash)
+		if meta == nil {
+			return true // only include if metafile is local
+		}
 
-        // Build chunk presence vector
-        var chunks [][]byte
-        parts := strings.Split(string(meta), peer.MetafileSep)
-        for _, ck := range parts {
-            if ck == "" { continue }
-            if blob.Get(ck) != nil {
-                chunks = append(chunks, []byte(ck)) // present
-            } else {
-                chunks = append(chunks, nil)        // missing
-            }
-        }
+		// Build chunk presence vector
+		var chunks [][]byte
+		parts := strings.Split(string(meta), peer.MetafileSep)
+		for _, ck := range parts {
+			if ck == "" {
+				continue
+			}
+			if blob.Get(ck) != nil {
+				chunks = append(chunks, []byte(ck)) // present
+			} else {
+				chunks = append(chunks, nil) // missing
+			}
+		}
 
-        out = append(out, types.FileInfo{
-            Name:     name,
-            Metahash: metahash,
-            Chunks:   chunks,
-        })
-        return true
-    })
-    return out
+		out = append(out, types.FileInfo{
+			Name:     name,
+			Metahash: metahash,
+			Chunks:   chunks,
+		})
+		return true
+	})
+	return out
 }
 
 // forwardSearchRequest splits 'budget' across neighbors except 'sender' and forwards the request.
 func (n *node) forwardSearchRequest(srq types.SearchRequestMessage, sender string, budget int) {
-    if budget <= 0 { return }
+	if budget <= 0 {
+		return
+	}
 
-    nbrs := n.neighborsExcept(sender) // MUST be direct neighbors only (not learned routes)
-    if len(nbrs) == 0 { return }
+	nbrs := n.neighborsExcept(sender) // MUST be direct neighbors only (not learned routes)
+	if len(nbrs) == 0 {
+		return
+	}
 
-    // Shuffle for random split order
-    rand.Shuffle(len(nbrs), func(i, j int) { nbrs[i], nbrs[j] = nbrs[j], nbrs[i] })
+	// Shuffle for random split order
+	rand.Shuffle(len(nbrs), func(i, j int) { nbrs[i], nbrs[j] = nbrs[j], nbrs[i] })
 
-    if budget < len(nbrs) {
-        // send to a random subset of size 'budget', each with budget=1
-        nbrs = nbrs[:budget]
-        for _, nb := range nbrs {
-            srq2 := srq
-            srq2.Budget = 1
-            n.sendSearchReqTo(nb, srq2)   // no extra decrement here
-        }
-        return
-    }
+	if budget < len(nbrs) {
+		// send to a random subset of size 'budget', each with budget=1
+		nbrs = nbrs[:budget]
+		for _, nb := range nbrs {
+			srq2 := srq
+			srq2.Budget = 1
+			n.sendSearchReqTo(nb, srq2) // no extra decrement here
+		}
+		return
+	}
 
-    // Even split with ±1 on the first 'r' neighbors
-    q := budget / len(nbrs)
-    r := budget % len(nbrs)
-    for i, nb := range nbrs {
-        b := q
-        if i < r { b++ }
-        if b <= 0 { continue }
-        srq2 := srq
-        srq2.Budget = uint(b)            // DO NOT decrement here; the RECEIVER will consume 1
-        n.sendSearchReqTo(nb, srq2)
-    }
+	// Even split with ±1 on the first 'r' neighbors
+	q := budget / len(nbrs)
+	r := budget % len(nbrs)
+	for i, nb := range nbrs {
+		b := q
+		if i < r {
+			b++
+		}
+		if b <= 0 {
+			continue
+		}
+		srq2 := srq
+		srq2.Budget = uint(b) // DO NOT decrement here; the RECEIVER will consume 1
+		n.sendSearchReqTo(nb, srq2)
+	}
 }
-
-

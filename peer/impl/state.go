@@ -35,6 +35,7 @@ var (
 	peerSeenSRQ   sync.Map // map[*node]*seenSet for SearchRequest dedup
 	peerConsensus sync.Map // map[*node]*consensusState
 	peerTLC       sync.Map // map[*node]*tlcState
+	peerMissing   sync.Map // map[*node]*missingState
 )
 
 // ============================================================================
@@ -131,6 +132,16 @@ type tlcState struct {
 	last        map[uint64]types.TLCMessage // step -> representative TLC
 	broadcasted map[uint64]bool
 	seen        map[uint64]map[string]struct{}
+}
+
+type missingState struct {
+	mu   sync.RWMutex
+	sent map[string]map[string]missingEntry
+}
+
+type missingEntry struct {
+	seq uint
+	ts  time.Time
 }
 
 // ============================================================================
@@ -590,4 +601,44 @@ func getTLCState(n *node) *tlcState {
 		return v.(*tlcState)
 	}
 	return ts
+}
+
+func getMissingState(n *node) *missingState {
+	if v, ok := peerMissing.Load(n); ok {
+		return v.(*missingState)
+	}
+	ms := &missingState{
+		sent: make(map[string]map[string]missingEntry),
+	}
+	if v, loaded := peerMissing.LoadOrStore(n, ms); loaded {
+		return v.(*missingState)
+	}
+	return ms
+}
+
+func markMissingSent(n *node, dest, origin string, seq uint) {
+	if dest == "" || origin == "" {
+		return
+	}
+	ms := getMissingState(n)
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	if ms.sent[dest] == nil {
+		ms.sent[dest] = make(map[string]missingEntry)
+	}
+	ms.sent[dest][origin] = missingEntry{seq: seq, ts: time.Now()}
+}
+
+func lastMissingSent(n *node, dest, origin string) (missingEntry, bool) {
+	if dest == "" || origin == "" {
+		return missingEntry{}, false
+	}
+	ms := getMissingState(n)
+	ms.mu.RLock()
+	defer ms.mu.RUnlock()
+	if ms.sent[dest] == nil {
+		return missingEntry{}, false
+	}
+	entry, ok := ms.sent[dest][origin]
+	return entry, ok
 }
