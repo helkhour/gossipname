@@ -1,5 +1,4 @@
 package blockchain
-package blockchain
 
 import "time"
 
