@@ -6,6 +6,7 @@ import (
 	"time"
 )
 
+// NewGenesisBlock creates and mines the genesis block for the blockchain.
 func TestNewBlockchainHasGenesis(t *testing.T) {
 	bc := NewBlockchain()
 
@@ -34,6 +35,7 @@ func TestNewBlockchainHasGenesis(t *testing.T) {
 }
 
 func TestAddBlockIncrementsIndexAndLinksPrevHash(t *testing.T) {
+	// Adding a block should link to the previous hash and bump the index.
 	bc := NewBlockchain()
 
 	tx := NewTransaction([]byte("test"))
@@ -63,6 +65,7 @@ func TestAddBlockIncrementsIndexAndLinksPrevHash(t *testing.T) {
 }
 
 func TestLastBlock(t *testing.T) {
+	// LastBlock should return the most recently appended block.
 	bc := NewBlockchain()
 
 	genesis := bc.LastBlock()

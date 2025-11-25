@@ -3,6 +3,7 @@ package blockchain
 import "testing"
 
 func TestMineSetsValidHash(t *testing.T) {
+	// Mining should produce a hash that meets the leading-zero difficulty target.
 	tx := NewTransaction([]byte("tx-data"))
 
 	block := &Block{
@@ -24,6 +25,7 @@ func TestMineSetsValidHash(t *testing.T) {
 }
 
 func TestMineChangesNonce(t *testing.T) {
+	// Mining should advance the nonce from its initial value.
 	tx := NewTransaction([]byte("another"))
 
 	block := &Block{

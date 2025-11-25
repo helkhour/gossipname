@@ -3,6 +3,7 @@ package blockchain
 import "testing"
 
 func TestIsValidOnFreshChain(t *testing.T) {
+	// A freshly built chain should be valid when blocks are mined properly.
 	bc := NewBlockchain()
 
 	tx1 := NewTransaction([]byte("one"))
@@ -16,6 +17,7 @@ func TestIsValidOnFreshChain(t *testing.T) {
 }
 
 func TestIsValidDetectsTamperingData(t *testing.T) {
+	// Mutating transaction data should invalidate the chain.
 	bc := NewBlockchain()
 
 	tx := NewTransaction([]byte("original"))
@@ -31,6 +33,7 @@ func TestIsValidDetectsTamperingData(t *testing.T) {
 }
 
 func TestIsValidDetectsBrokenPrevHash(t *testing.T) {
+	// Altering PrevHash linkage should fail validation.
 	bc := NewBlockchain()
 
 	bc.AddBlock([]*Transaction{NewTransaction([]byte("alpha"))})

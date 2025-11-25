@@ -12,20 +12,23 @@ type node struct {
 	bc   *blockchain.Blockchain
 }
 
-// NewPeer creates a new peer (signature/location must stay).
+// NewPeer creates a new peer.
 func NewPeer(conf peer.Configuration) peer.Peer {
 	return &node{
 		conf: conf,
-		bc:   blockchain.NewBlockchain(),
 	}
 }
 
 // GetBlockchain exposes the local blockchain instance.
 func (n *node) GetBlockchain() *blockchain.Blockchain {
+	if n.bc == nil {
+		n.bc = blockchain.NewBlockchain()
+	}
+
 	return n.bc
 }
 
 // MineBlock appends a mined block with the provided transactions.
 func (n *node) MineBlock(txs []*blockchain.Transaction) *blockchain.Block {
-	return n.bc.AddBlock(txs)
+	return n.GetBlockchain().AddBlock(txs)
 }
