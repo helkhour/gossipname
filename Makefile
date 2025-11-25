@@ -8,7 +8,7 @@ export BENCHTIME = "10x"
 
 all: lint vet test
 
-test: test_hw0 test_hw1 test_hw2 test_hw3
+test: test_hw0 test_hw1 test_hw2 test_hw3 test_tokens
 
 test_hw0: test_unit_hw0 test_int_hw0
 test_hw1: test_unit_hw1 test_int_hw1
@@ -26,6 +26,9 @@ test_unit_hw2:
 
 test_unit_hw3:
 	go test -timeout 2m -v -race -run Test_HW3 ./peer/tests/unit
+
+test_tokens:
+	go test -timeout 2m -v -race -run Test_Tokens ./peer/tests/unit
 
 test_int_hw0:
 	go test -timeout 5m -v -race -run Test_HW0 ./peer/tests/integration
