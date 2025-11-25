@@ -2,7 +2,6 @@ package blockchain
 
 import "time"
 
-
 // NewGenesisBlock creates and mines the genesis block for the blockchain.
 func NewGenesisBlock() *Block {
 	tx := NewTransaction([]byte("genesis"))
@@ -23,9 +22,7 @@ func NewGenesisBlock() *Block {
 func NewBlockchain() *Blockchain {
 	genesis := NewGenesisBlock()
 
-	return &Blockchain{
-		Blocks: []*Block{genesis},
-	}
+	return &Blockchain{ Blocks: []*Block{genesis}, }
 }
 
 // LastBlock returns the most recent block or nil if the chain is empty.

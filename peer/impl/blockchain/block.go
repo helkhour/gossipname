@@ -48,7 +48,6 @@ func NewBlock(index int, prevHash []byte, txs []*Transaction) *Block {
 	}
 }
 
-
 // ComputeHash calculates the SHA-256 hash of the block header and transaction IDs.
 func (b *Block) ComputeHash() []byte {
 	hasher := sha256.New()
