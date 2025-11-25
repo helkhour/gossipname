@@ -1,6 +1,9 @@
 package impl
 
-import "sync"
+import (
+	"math"
+	"sync"
+)
 
 type TokenState struct {
 	mu sync.Mutex
@@ -58,7 +61,12 @@ func (b *Block) GetMiner() string {
 
 // creditLocked, canDebitLocked and debitLocked assumes the mutex is already locked
 func (ts *TokenState) creditLocked(addr string, amount uint64) {
-	ts.balances[addr] += amount
+	current := ts.balances[addr]
+	if current > math.MaxUint64-amount {
+		ts.balances[addr] = math.MaxUint64
+	} else {
+		ts.balances[addr] = current + amount
+	}
 }
 
 func (ts *TokenState) canDebitLocked(addr string, amount uint64) bool {
@@ -116,16 +124,12 @@ func (ts *TokenState) ChargeFee(owner string, ty TxType) bool {
 // This ALSO credits the miner with all transaction fees.
 func (ts *TokenState) UpdateFromBlockchain(chain *Blockchain) {
 	ts.mu.Lock()
-	defer ts.mu.Unlock()
-
 	ts.balances = make(map[string]uint64)
+	ts.mu.Unlock()
 
 	for _, block := range chain.Blocks {
 
 		miner := block.GetMiner()
-		if miner != "" {
-			ts.creditLocked(miner, ts.RewardPerBlock)
-		}
 
 		var minerFees uint64
 
@@ -142,15 +146,21 @@ func (ts *TokenState) UpdateFromBlockchain(chain *Blockchain) {
 			}
 
 			fee := ts.getFee(txType)
-			minerFees += fee
 
-			if ts.canDebitLocked(owner, fee) {
-				ts.debitLocked(owner, fee)
+			ts.mu.Lock()
+			if ts.debitLocked(owner, fee) {
+				minerFees += fee
 			}
+			ts.mu.Unlock()
 		}
 
-		if miner != "" && minerFees > 0 {
-			ts.creditLocked(miner, minerFees)
+		if miner != "" {
+			ts.mu.Lock()
+			ts.creditLocked(miner, ts.RewardPerBlock)
+			if minerFees > 0 {
+				ts.creditLocked(miner, minerFees)
+			}
+			ts.mu.Unlock()
 		}
 	}
 }
