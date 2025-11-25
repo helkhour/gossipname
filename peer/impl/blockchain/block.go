@@ -48,10 +48,6 @@ func NewBlock(index int, prevHash []byte, txs []*Transaction) *Block {
 	}
 }
 
-// NewBlockchain creates an empty blockchain without a genesis block.
-func NewBlockchain() *Blockchain {
-	return &Blockchain{}
-}
 
 // ComputeHash calculates the SHA-256 hash of the block header and transaction IDs.
 func (b *Block) ComputeHash() []byte {
