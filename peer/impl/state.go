@@ -36,6 +36,7 @@ var (
 	peerConsensus sync.Map // map[*node]*consensusState
 	peerTLC       sync.Map // map[*node]*tlcState
 	peerMissing   sync.Map // map[*node]*missingState
+	peerNameCoin  sync.Map // map[*node]*NameCoinState
 )
 
 // ============================================================================
