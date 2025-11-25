@@ -19,14 +19,16 @@ import (
 
 func computeQuorum(n *node) int {
 	N := n.conf.TotalPeers
-	if N == 0 { N = 1 }
+	if N == 0 {
+		N = 1
+	}
 	if n.conf.PaxosThreshold != nil {
 		return n.conf.PaxosThreshold(N)
 	}
 	return int(N/2) + 1
 }
 
-func  getCurrentStep(n *node) uint {
+func getCurrentStep(n *node) uint {
 	cs := getConsensusState(n)
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
@@ -34,14 +36,14 @@ func  getCurrentStep(n *node) uint {
 }
 
 func resetForNextInstance(n *node, newStep uint64) {
-        cs := getConsensusState(n)
-        cs.mu.Lock()
-        cs.currStep = newStep
-        cs.maxID = 0
-        cs.acceptedID = 0
-        cs.acceptedVal = nil
-        cs.promise = make(map[uint64]*promiseState)
-        cs.mu.Unlock()
+	cs := getConsensusState(n)
+	cs.mu.Lock()
+	cs.currStep = newStep
+	cs.maxID = 0
+	cs.acceptedID = 0
+	cs.acceptedVal = nil
+	cs.promise = make(map[uint64]*promiseState)
+	cs.mu.Unlock()
 }
 
 // ------------------------------
@@ -50,13 +52,17 @@ func resetForNextInstance(n *node, newStep uint64) {
 
 // recordPrepare: only on strictly greater IDs; reject id==0
 func recordPrepare(n *node, id uint) (bool, uint, *types.PaxosValue) {
-    if id == 0 { return false, 0, nil }
-    cs := getConsensusState(n)
-    cs.mu.Lock()
-    defer cs.mu.Unlock()
-    if uint64(id) <= cs.maxID {  return false, 0, nil }
-    cs.maxID = uint64(id)
-    return true, uint(cs.acceptedID), cs.acceptedVal
+	if id == 0 {
+		return false, 0, nil
+	}
+	cs := getConsensusState(n)
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if uint64(id) <= cs.maxID {
+		return false, 0, nil
+	}
+	cs.maxID = uint64(id)
+	return true, uint(cs.acceptedID), cs.acceptedVal
 }
 
 // recordPropose: accept only if proposed id matches maxID
@@ -77,85 +83,90 @@ func recordPropose(n *node, id uint, v types.PaxosValue) bool {
 }
 
 func startPromiseRound(n *node, step, id uint, v types.PaxosValue) {
-        cs := getConsensusState(n)
-        cs.mu.Lock()
-        defer cs.mu.Unlock()
-        if cs.promise == nil {
-            cs.promise = make(map[uint64]*promiseState)
-        }
-        valCopy := v
-        cs.promise[uint64(step)] = &promiseState{
-                id:        id,
-                value:     valCopy,
-                responders: make(map[string]struct{}),
-        }
+	cs := getConsensusState(n)
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if cs.promise == nil {
+		cs.promise = make(map[uint64]*promiseState)
+	}
+	valCopy := v
+	cs.promise[uint64(step)] = &promiseState{
+		id:         id,
+		value:      valCopy,
+		responders: make(map[string]struct{}),
+	}
 }
 
 func recordPromiseAndCheck(
 	n *node, step, id uint, from string,
 	acceptedID uint, acceptedVal *types.PaxosValue,
 ) (bool, types.PaxosValue) {
-        cs := getConsensusState(n)
-        cs.mu.Lock()
-        defer cs.mu.Unlock()
+	cs := getConsensusState(n)
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
 
-        ps := cs.promise[uint64(step)]
-        if ps == nil || ps.id != id || ps.proposed {
-                return false, types.PaxosValue{}
-        }
+	ps := cs.promise[uint64(step)]
+	if ps == nil || ps.id != id || ps.proposed {
+		return false, types.PaxosValue{}
+	}
 
-        if ps.responders == nil {
-                ps.responders = make(map[string]struct{})
-        }
-        if _, seen := ps.responders[from]; !seen {
-                ps.responders[from] = struct{}{}
-        }
+	if ps.responders == nil {
+		ps.responders = make(map[string]struct{})
+	}
+	if _, seen := ps.responders[from]; !seen {
+		ps.responders[from] = struct{}{}
+	}
 
-        if acceptedVal != nil && acceptedID > ps.highestID {
-                ps.highestID = acceptedID
-                valCopy := *acceptedVal
-                ps.highestVal = &valCopy
-        }
+	if acceptedVal != nil && acceptedID > ps.highestID {
+		ps.highestID = acceptedID
+		valCopy := *acceptedVal
+		ps.highestVal = &valCopy
+	}
 
-        if len(ps.responders) >= computeQuorum(n) {
-                ps.proposed = true
-                chosen := ps.value
-                if ps.highestVal != nil {
-                        chosen = *ps.highestVal
-                }
-                return true, chosen
-        }
+	if len(ps.responders) >= computeQuorum(n) {
+		ps.proposed = true
+		chosen := ps.value
+		if ps.highestVal != nil {
+			chosen = *ps.highestVal
+		}
+		return true, chosen
+	}
 
-        return false, types.PaxosValue{}
+	return false, types.PaxosValue{}
 }
-
 
 // ------------------------------
 // Rumor / direct send helpers
 // ------------------------------
 
 func broadcastRumor(n *node, inner types.Message) error {
-        if n == nil || n.conf.MessageRegistry == nil {
-                return nil
-        }
-        innerMsg, err := n.conf.MessageRegistry.MarshalMessage(inner)
-        if err != nil {
-                return err
-        }
-        return n.Broadcast(innerMsg)
+	if n == nil || n.conf.MessageRegistry == nil {
+		return nil
+	}
+	innerMsg, err := n.conf.MessageRegistry.MarshalMessage(inner)
+	if err != nil {
+		return err
+	}
+	return n.Broadcast(innerMsg)
 }
 
 // sendPrivate sends `inner` as a PrivateMessage to a specific destination.
 func sendPrivate(n *node, to string, inner types.Message) error {
-	if to == "" { return nil }
+	if to == "" {
+		return nil
+	}
 	innerMsg, err := n.conf.MessageRegistry.MarshalMessage(inner)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	pm := types.PrivateMessage{
 		Recipients: map[string]struct{}{to: {}},
 		Msg:        &innerMsg,
 	}
 	outer, err := n.conf.MessageRegistry.MarshalMessage(&pm)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	return n.Broadcast(outer)
 }
 
@@ -189,9 +200,13 @@ func buildBlock(n *node, step uint64, v types.PaxosValue) *types.BlockchainBlock
 
 func storeBlock(n *node, b *types.BlockchainBlock) {
 	bs := n.conf.Storage.GetBlockchainStore()
-	if bs == nil || b == nil { return }
+	if bs == nil || b == nil {
+		return
+	}
 	buf, err := b.Marshal()
-	if err != nil { return }
+	if err != nil {
+		return
+	}
 	key := hex.EncodeToString(b.Hash)
 	bs.Set(key, buf)
 	bs.Set(storage.LastBlockKey, b.Hash)
@@ -213,7 +228,7 @@ func onConsensusForStep(n *node, step uint64, v types.PaxosValue) {
 	}
 	cs.mu.Unlock()
 	if !already {
-		_ = broadcastRumor(n, &types.TLCMessage{Step: uint(step), Block: *blk})
+		n.broadcastTLC(uint(step), *blk)
 	}
 
 	// 3) Count our own TLC towards the step and try to advance
@@ -247,7 +262,9 @@ func tryAdvanceClock(n *node) {
 		msg := ts.last[step]
 		ts.mu.Unlock()
 
-		if !ready { return }
+		if !ready {
+			return
+		}
 
 		// Persist block (idempotent) and update name store
 		storeBlock(n, &msg.Block)
@@ -263,7 +280,7 @@ func tryAdvanceClock(n *node) {
 		}
 		cs.mu.Unlock()
 		if !sent {
-			_ = broadcastRumor(n, &types.TLCMessage{Step: uint(step), Block: msg.Block})
+			n.broadcastTLC(uint(step), msg.Block)
 		}
 
 		// advance instance and reset acceptor
@@ -278,3 +295,13 @@ func tryAdvanceClock(n *node) {
 	}
 }
 
+func (n *node) broadcastTLC(step uint, blk types.BlockchainBlock) {
+	if n == nil {
+		return
+	}
+	// Benchmarks run single-node; skip TLC gossip to avoid useless ACK loops.
+	if n.conf.TotalPeers <= 1 {
+		return
+	}
+	_ = broadcastRumor(n, &types.TLCMessage{Step: step, Block: blk})
+}
