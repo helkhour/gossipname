@@ -146,6 +146,51 @@ type missingEntry struct {
 }
 
 // ============================================================================
+// Namecoin domain registration state
+// ============================================================================
+
+type nameCommitEntry struct {
+	FromOwner    string // who broadcast name_new
+	NameHash     []byte // Hash(salt || domain)
+	Fee          uint64 // fee paid at commit time
+	CommitHeight uint64 // block / step height when name_new was applied
+}
+
+type domainEntry struct {
+	Domain           string // "example.bit"
+	Owner            string // Namecoin address / owner ID
+	Value            string // arbitrary data (IP, JSON, etc.)
+	NameHash         []byte // original commitment hash (for reference)
+	RegisteredHeight uint64 // when firstupdate was confirmed
+	ExpireHeight     uint64 // block height when domain expires
+	LastUpdateHeight uint64 // for debugging / stats
+}
+type NameCoinState struct {
+	mu sync.Mutex
+	// Pending commitments from name_new: hex(NameHash) -> commit
+	commitments map[string]*nameCommitEntry
+
+	// Registered domains: domain name -> record
+	domains map[string]*domainEntry
+}
+
+func getNameCoinState(n *node) *NameCoinState {
+	if v, ok := peerNameCoin.Load(n); ok {
+		return v.(*NameCoinState)
+	}
+
+	ns := &NameCoinState{
+		commitments: make(map[string]*nameCommitEntry),
+		domains:     make(map[string]*domainEntry),
+	}
+
+	if v, loaded := peerNameCoin.LoadOrStore(n, ns); loaded {
+		return v.(*NameCoinState)
+	}
+	return ns
+}
+
+// ============================================================================
 // Routing Table State
 // ============================================================================
 func getRouteState(n *node) *routeState {
