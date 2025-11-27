@@ -84,7 +84,7 @@ func Test_Validation_stateless_name_new(t *testing.T) {
 		Signature:  signature,
 	}
 
-	err := tx.validateBasicNameNewTx()
+	err := tx.ValidateFormatTx()
 
 	require.NoError(t, err)
 
@@ -98,7 +98,7 @@ func Test_Validation_stateless_name_new(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = txNoHash.validateBasicNameNewTx()
+	err = txNoHash.ValidateFormatTx()
 
 	require.Error(t, err)
 
@@ -113,7 +113,7 @@ func Test_Validation_stateless_name_new(t *testing.T) {
 		Signature:  signature,
 	}
 
-	err = txWrongType.validateBasicNameNewTx()
+	err = txWrongType.ValidateFormatTx()
 	require.Error(t, err)
 
 	txInsufficientFee := &Transaction{FromOwner: sender,
@@ -126,7 +126,7 @@ func Test_Validation_stateless_name_new(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = txInsufficientFee.validateBasicNameNewTx()
+	err = txInsufficientFee.ValidateFormatTx()
 	require.Error(t, err)
 
 	txNoSign := &Transaction{FromOwner: sender,
@@ -139,7 +139,7 @@ func Test_Validation_stateless_name_new(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = txNoSign.validateBasicNameNewTx()
+	err = txNoSign.ValidateFormatTx()
 	require.Error(t, err)
 
 	txRevealDomain := &Transaction{FromOwner: sender,
@@ -152,7 +152,7 @@ func Test_Validation_stateless_name_new(t *testing.T) {
 		ToOwner:    "",
 		Signature:  nil,
 	}
-	err = txRevealDomain.validateBasicNameNewTx()
+	err = txRevealDomain.ValidateFormatTx()
 	require.Error(t, err)
 
 	txRevealValue := &Transaction{FromOwner: sender,
@@ -165,7 +165,7 @@ func Test_Validation_stateless_name_new(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = txRevealValue.validateBasicNameNewTx()
+	err = txRevealValue.ValidateFormatTx()
 	require.Error(t, err)
 
 	txRevealSalt := &Transaction{FromOwner: sender,
@@ -179,7 +179,7 @@ func Test_Validation_stateless_name_new(t *testing.T) {
 		Signature:  signature,
 	}
 
-	err = txRevealSalt.validateBasicNameNewTx()
+	err = txRevealSalt.ValidateFormatTx()
 	require.Error(t, err)
 
 }
@@ -205,7 +205,7 @@ func Test_Validation_stateless_name_first_update(t *testing.T) {
 		Signature:  signature,
 	}
 
-	err := tx.validateBasicNameFirstUpdateTx()
+	err := tx.ValidateFormatTx()
 
 	require.NoError(t, err)
 
@@ -219,7 +219,7 @@ func Test_Validation_stateless_name_first_update(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = txWrongHash.validateBasicNameFirstUpdateTx()
+	err = txWrongHash.ValidateFormatTx()
 
 	require.Error(t, err)
 
@@ -234,7 +234,7 @@ func Test_Validation_stateless_name_first_update(t *testing.T) {
 		Signature:  signature,
 	}
 
-	err = txWrongType.validateBasicNameFirstUpdateTx()
+	err = txWrongType.ValidateFormatTx()
 	require.Error(t, err)
 
 	txInsufficientFee := &Transaction{FromOwner: sender,
@@ -247,7 +247,7 @@ func Test_Validation_stateless_name_first_update(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = txInsufficientFee.validateBasicNameFirstUpdateTx()
+	err = txInsufficientFee.ValidateFormatTx()
 	require.Error(t, err)
 
 	txNoSign := &Transaction{FromOwner: sender,
@@ -260,7 +260,7 @@ func Test_Validation_stateless_name_first_update(t *testing.T) {
 		ToOwner:    "",
 		Signature:  nil,
 	}
-	err = txNoSign.validateBasicNameFirstUpdateTx()
+	err = txNoSign.ValidateFormatTx()
 	require.Error(t, err)
 
 	txNoDomain := &Transaction{FromOwner: sender,
@@ -273,7 +273,7 @@ func Test_Validation_stateless_name_first_update(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = txNoDomain.validateBasicNameFirstUpdateTx()
+	err = txNoDomain.ValidateFormatTx()
 	require.Error(t, err)
 
 	txNoValue := &Transaction{FromOwner: sender,
@@ -286,7 +286,7 @@ func Test_Validation_stateless_name_first_update(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = txNoValue.validateBasicNameFirstUpdateTx()
+	err = txNoValue.ValidateFormatTx()
 	require.Error(t, err)
 
 }
@@ -312,7 +312,7 @@ func Test_Validation_stateless_name_update(t *testing.T) {
 		Signature:  signature,
 	}
 
-	err := tx.validateBasicNameUpdateTx()
+	err := tx.ValidateFormatTx()
 
 	require.NoError(t, err)
 
@@ -327,7 +327,7 @@ func Test_Validation_stateless_name_update(t *testing.T) {
 		Signature:  signature,
 	}
 
-	err = txWrongType.validateBasicNameFirstUpdateTx()
+	err = txWrongType.ValidateFormatTx()
 	require.Error(t, err)
 
 	txInsufficientFee := &Transaction{FromOwner: sender,
@@ -340,7 +340,7 @@ func Test_Validation_stateless_name_update(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = txInsufficientFee.validateBasicNameUpdateTx()
+	err = txInsufficientFee.ValidateFormatTx()
 	require.Error(t, err)
 
 	txNoSign := &Transaction{FromOwner: sender,
@@ -353,7 +353,7 @@ func Test_Validation_stateless_name_update(t *testing.T) {
 		ToOwner:    "",
 		Signature:  nil,
 	}
-	err = txNoSign.validateBasicNameUpdateTx()
+	err = txNoSign.ValidateFormatTx()
 	require.Error(t, err)
 
 	txNoDomain := &Transaction{FromOwner: sender,
@@ -366,7 +366,7 @@ func Test_Validation_stateless_name_update(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = txNoDomain.validateBasicNameUpdateTx()
+	err = txNoDomain.ValidateFormatTx()
 	require.Error(t, err)
 
 	txNoValue := &Transaction{FromOwner: sender,
@@ -379,7 +379,7 @@ func Test_Validation_stateless_name_update(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = txNoValue.validateBasicNameUpdateTx()
+	err = txNoValue.ValidateFormatTx()
 	require.Error(t, err)
 
 }
@@ -404,7 +404,7 @@ func Test_Validation_stateful_name_new(t *testing.T) {
 		Signature:  signature,
 	}
 
-	err := ns.validateStateNameNewTx(tx)
+	err := ns.ValidateStateTx(tx, 0)
 	require.NoError(t, err)
 
 	commit := &nameCommitEntry{FromOwner: tx.FromOwner,
@@ -426,7 +426,7 @@ func Test_Validation_stateful_name_new(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = ns.validateStateNameNewTx(txAlreadyUsed)
+	err = ns.ValidateStateTx(txAlreadyUsed, b.height)
 	require.Error(t, err)
 
 }
@@ -453,7 +453,7 @@ func Test_Validation_stateful_name_firstupdate(t *testing.T) {
 		Signature:  signature,
 	}
 	//name first update should correspond to a commit
-	err := ns.validateStateNameFirstUpdateTx(tx, b.getHeight())
+	err := ns.ValidateStateTx(tx, b.getHeight())
 	require.Error(t, err)
 
 	commit := &nameCommitEntry{FromOwner: tx.FromOwner,
@@ -476,7 +476,7 @@ func Test_Validation_stateful_name_firstupdate(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = ns.validateStateNameFirstUpdateTx(txValid, b.height)
+	err = ns.ValidateStateTx(txValid, b.height)
 	require.NoError(t, err)
 
 	b.height = 80
@@ -491,7 +491,7 @@ func Test_Validation_stateful_name_firstupdate(t *testing.T) {
 		Signature:  signature,
 	}
 	//expired commit
-	err = ns.validateStateNameFirstUpdateTx(txExpired, b.height)
+	err = ns.ValidateStateTx(txExpired, b.height)
 	require.Error(t, err)
 }
 func Test_Validation_stateful_name_update(t *testing.T) {
@@ -514,7 +514,7 @@ func Test_Validation_stateful_name_update(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err := ns.validateStateNameUpdateTx(tx, b.height)
+	err := ns.ValidateStateTx(tx, b.height)
 	require.Error(t, err)
 
 	domain := &domainEntry{Domain: tx.DomainName,
@@ -537,7 +537,7 @@ func Test_Validation_stateful_name_update(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = ns.validateStateNameUpdateTx(txValid, b.height)
+	err = ns.ValidateStateTx(txValid, b.height)
 	require.NoError(t, err)
 
 	b.height = 5
@@ -552,6 +552,6 @@ func Test_Validation_stateful_name_update(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = ns.validateStateNameFirstUpdateTx(txExpired, b.height)
+	err = ns.ValidateStateTx(txExpired, b.height)
 	require.Error(t, err)
 }

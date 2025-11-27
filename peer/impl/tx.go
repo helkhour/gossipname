@@ -77,6 +77,7 @@ type Transaction struct {
 	Signature []byte
 }
 
+// Create a name_new transaction
 func NewNameNewTx(from string, nameHash []byte, fee uint64, signature []byte) *Transaction {
 	return &Transaction{
 		Type:      TxNameNew,
@@ -87,6 +88,7 @@ func NewNameNewTx(from string, nameHash []byte, fee uint64, signature []byte) *T
 	}
 }
 
+// Create a name_firstupdate tx
 func NewNameFirstUpdateTx(from string, domain string, salt []byte, value string, fee uint64, signature []byte) *Transaction {
 	nameHash := ComputeNameHash(domain, salt)
 	return &Transaction{
@@ -101,6 +103,7 @@ func NewNameFirstUpdateTx(from string, domain string, salt []byte, value string,
 	}
 }
 
+// Create a name_update tx
 func NewNameUpdateTx(from string, domain string, value string, fee uint64, signature []byte) *Transaction {
 	return &Transaction{
 		Type:       TxNameUpdate,
@@ -113,11 +116,12 @@ func NewNameUpdateTx(from string, domain string, value string, fee uint64, signa
 }
 
 // Implement NamecoinTx interface
-
+// returns the tx type
 func (tx *Transaction) GetType() TxType {
 	return tx.Type
 }
 
+// return creator of the tx, this is NOT the domain owner
 func (tx *Transaction) GetOwner() string {
 	return tx.FromOwner
 }
@@ -136,7 +140,8 @@ func (tx TxType) String() string {
 	}
 }
 
-func (tx *Transaction) ValidateBasic() error {
+// Validate the formatting of the tx (required/forbidden fields/consistency)
+func (tx *Transaction) ValidateFormatTx() error {
 
 	switch tx.Type {
 
@@ -152,16 +157,18 @@ func (tx *Transaction) ValidateBasic() error {
 	}
 }
 
-func (s *NameCoinState) ValidateTx(tx *Transaction) error {
+// Validate tx in functions of the state of the blockchain and past transactions
+// currHeight is the current height of the blockchain
+func (s *NameCoinState) ValidateStateTx(tx *Transaction, currHeight uint64) error {
 
 	switch tx.Type {
 
 	case TxNameNew:
 		return s.validateStateNameNewTx(tx)
 	case TxNameFirstUpdate:
-		return s.validateStateNameFirstUpdateTx(tx, b.getHeight())
+		return s.validateStateNameFirstUpdateTx(tx, currHeight)
 	case TxNameUpdate:
-		return s.validateStateNameUpdateTx(tx, b.getHeight())
+		return s.validateStateNameUpdateTx(tx, currHeight)
 	default:
 		return xerrors.Errorf("unknown transaction type %d", tx.Type)
 	}
