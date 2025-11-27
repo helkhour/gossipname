@@ -6,6 +6,7 @@ import (
 )
 
 func TestComputeHashDeterministic(t *testing.T) {
+	// ComputeHash should be deterministic for identical block data.
 	tx1 := NewTransaction([]byte("alpha"))
 	tx2 := NewTransaction([]byte("beta"))
 
