@@ -154,6 +154,7 @@ type nameCommitEntry struct {
 	NameHash     []byte // Hash(salt || domain)
 	Fee          uint64 // fee paid at commit time
 	CommitHeight uint64 // block / step height when name_new was applied
+	Signature    []byte // signature of the sender/owner
 }
 
 type domainEntry struct {
@@ -163,10 +164,9 @@ type domainEntry struct {
 	NameHash         []byte // original commitment hash (for reference)
 	RegisteredHeight uint64 // when firstupdate was confirmed
 	ExpireHeight     uint64 // block height when domain expires
-	LastUpdateHeight uint64 // for debugging / stats
 }
 type NameCoinState struct {
-	mu sync.Mutex
+	mu sync.RWMutex
 	// Pending commitments from name_new: hex(NameHash) -> commit
 	commitments map[string]*nameCommitEntry
 

@@ -2,9 +2,22 @@ package impl
 
 import (
 	"fmt"
+
+	"golang.org/x/xerrors"
 )
 
 type TxType uint8
+
+// dummy interface to get the current height of blockchain
+type BlockChain struct {
+	height uint64
+}
+
+func (b *BlockChain) getHeight() uint64 {
+	return b.height
+}
+
+var b BlockChain
 
 const (
 	TxNameNew TxType = iota
@@ -12,9 +25,27 @@ const (
 	TxNameUpdate
 )
 
+// Dummy const, should be updated to meaningful values
+const NameNewFee uint64 = 2
+const NameFirstUpdateFee uint8 = 2
+const NameUpdateFee uint8 = 2
+const MinCommitDelay uint64 = 10
+const MaxCommitDelay uint64 = 64
+
 type NameCoinTX interface {
+
+	//Transaction validation
+	ValidateBasic() error // Validate that a transaction is well formed (e.g correct field present for a name_new tx)
+	ValidateTx() error    // Validate that the transaction is valid regarding the blockchain state
+
+	//Information about transaction
 	GetType() TxType
 	GetOwner() string
+
+	//Transaction action
+	BroadcastTx()   // Broadcast a transaction
+	ApplyTx() error // Apply the transaction to the blockchain
+	Sign() error
 }
 
 // Transaction implements NameCoinTX
@@ -44,40 +75,40 @@ type Transaction struct {
 
 	//Security: authentification + mitigation against replay attacks
 	Signature []byte
-	Nonce     uint64 // To prevent replay attacks
-
 }
 
-func NewNameNewTx(from string, nameHash []byte, fee uint64, nonce uint64) *Transaction {
+func NewNameNewTx(from string, nameHash []byte, fee uint64, signature []byte) *Transaction {
 	return &Transaction{
 		Type:      TxNameNew,
 		FromOwner: from,
 		NameHash:  nameHash,
 		Fee:       fee,
-		Nonce:     nonce,
+		Signature: signature,
 	}
 }
 
-func NewNameFirstUpdateTx(from string, domain string, salt []byte, value string, fee uint64, nonce uint64) *Transaction {
+func NewNameFirstUpdateTx(from string, domain string, salt []byte, value string, fee uint64, signature []byte) *Transaction {
+	nameHash := ComputeNameHash(domain, salt)
 	return &Transaction{
 		Type:       TxNameFirstUpdate,
+		NameHash:   nameHash,
 		FromOwner:  from,
 		DomainName: domain,
 		Salt:       salt,
 		Value:      value,
 		Fee:        fee,
-		Nonce:      nonce,
+		Signature:  signature,
 	}
 }
 
-func NewNameUpdateTx(from string, domain string, value string, fee uint64, nonce uint64) *Transaction {
+func NewNameUpdateTx(from string, domain string, value string, fee uint64, signature []byte) *Transaction {
 	return &Transaction{
 		Type:       TxNameUpdate,
 		FromOwner:  from,
 		DomainName: domain,
 		Value:      value,
 		Fee:        fee,
-		Nonce:      nonce,
+		Signature:  signature,
 	}
 }
 
@@ -91,8 +122,8 @@ func (tx *Transaction) GetOwner() string {
 	return tx.FromOwner
 }
 
-func (k TxType) String() string {
-	switch k {
+func (tx TxType) String() string {
+	switch tx {
 	case TxNameNew:
 		return "name_new"
 	case TxNameFirstUpdate:
@@ -101,6 +132,37 @@ func (k TxType) String() string {
 		return "name_update"
 
 	default:
-		return fmt.Sprintf("UnknownTxType(%d)", k)
+		return fmt.Sprintf("UnknownTxType(%d)", tx)
+	}
+}
+
+func (tx *Transaction) ValidateBasic() error {
+
+	switch tx.Type {
+
+	case TxNameNew:
+		return tx.validateBasicNameNewTx()
+
+	case TxNameFirstUpdate:
+		return tx.validateBasicNameFirstUpdateTx()
+	case TxNameUpdate:
+		return tx.validateBasicNameUpdateTx()
+	default:
+		return fmt.Errorf("unknown transaction type %d", tx.Type)
+	}
+}
+
+func (s *NameCoinState) ValidateTx(tx *Transaction) error {
+
+	switch tx.Type {
+
+	case TxNameNew:
+		return s.validateStateNameNewTx(tx)
+	case TxNameFirstUpdate:
+		return s.validateStateNameFirstUpdateTx(tx, b.getHeight())
+	case TxNameUpdate:
+		return s.validateStateNameUpdateTx(tx, b.getHeight())
+	default:
+		return xerrors.Errorf("unknown transaction type %d", tx.Type)
 	}
 }
