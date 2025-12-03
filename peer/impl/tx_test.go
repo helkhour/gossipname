@@ -4,8 +4,17 @@ import (
 	"encoding/hex"
 	"testing"
 
+	z "go.dedis.ch/cs438/internal/testing"
+	"go.dedis.ch/cs438/transport"
+	"go.dedis.ch/cs438/transport/channel"
+
 	"github.com/stretchr/testify/require"
+	"go.dedis.ch/cs438/peer"
 )
+
+var peerFac peer.Factory = NewPeer
+
+var channelFac transport.Factory = channel.NewTransport
 
 // Test the constructor of tx name_new, name_firstupdate, name_update
 func Test_Basic_Tx_construct(t *testing.T) {
@@ -17,15 +26,14 @@ func Test_Basic_Tx_construct(t *testing.T) {
 	sender := "peer1"
 	fee := uint64(2)
 	domainName := ""
-	value := "a"
 	toOwner := ""
 	nameHash := []byte("abc")
 	var salt []byte
 
 	signature := []byte("very strong signing")
 
-	tx_expected := &Transaction{FromOwner: sender,
-		Type:       TxNameNew,
+	txExpected := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameNew,
 		NameHash:   nameHash,
 		Fee:        fee,
 		DomainName: "",
@@ -37,10 +45,10 @@ func Test_Basic_Tx_construct(t *testing.T) {
 
 	tx := NewNameNewTx(sender, nameHash, fee, signature)
 
-	require.Equal(t, tx_expected, tx)
+	require.Equal(t, txExpected, tx)
 
 	domainName = "example.bit"
-	value = "1.1.1.1"
+	value := "1.1.1.1"
 	salt = []byte("mysalt")
 
 	//computing nameHash
@@ -49,8 +57,8 @@ func Test_Basic_Tx_construct(t *testing.T) {
 	//hash must be raw bytes, not hex-encoded
 	hashHexDecooded, _ := hex.DecodeString(string(hash))
 
-	tx_expected_firsupdate := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	txExpectedFirsupdate := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
 		NameHash:   hashHexDecooded,
 		Fee:        fee,
 		DomainName: domainName,
@@ -60,9 +68,9 @@ func Test_Basic_Tx_construct(t *testing.T) {
 		Signature:  signature,
 	}
 
-	tx_fu := NewNameFirstUpdateTx(sender, domainName, salt, value, fee, signature)
+	txFu := NewNameFirstUpdateTx(sender, domainName, salt, value, fee, signature)
 
-	require.Equal(t, tx_expected_firsupdate, tx_fu)
+	require.Equal(t, txExpectedFirsupdate, txFu)
 
 }
 func Test_Validation_stateless_name_new(t *testing.T) {
@@ -73,8 +81,8 @@ func Test_Validation_stateless_name_new(t *testing.T) {
 
 	signature := []byte("very strong signing")
 
-	tx := &Transaction{FromOwner: sender,
-		Type:       TxNameNew,
+	tx := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameNew,
 		NameHash:   nameHash,
 		Fee:        fee,
 		DomainName: "",
@@ -88,8 +96,8 @@ func Test_Validation_stateless_name_new(t *testing.T) {
 
 	require.NoError(t, err)
 
-	txNoHash := &Transaction{FromOwner: sender,
-		Type:       TxNameNew,
+	txNoHash := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameNew,
 		NameHash:   nil,
 		Fee:        fee,
 		DomainName: "",
@@ -102,8 +110,8 @@ func Test_Validation_stateless_name_new(t *testing.T) {
 
 	require.Error(t, err)
 
-	txWrongType := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	txWrongType := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
 		NameHash:   nameHash,
 		Fee:        fee,
 		DomainName: "",
@@ -116,8 +124,8 @@ func Test_Validation_stateless_name_new(t *testing.T) {
 	err = txWrongType.ValidateFormatTx()
 	require.Error(t, err)
 
-	txInsufficientFee := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	txInsufficientFee := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
 		NameHash:   nameHash,
 		Fee:        0,
 		DomainName: "",
@@ -129,8 +137,8 @@ func Test_Validation_stateless_name_new(t *testing.T) {
 	err = txInsufficientFee.ValidateFormatTx()
 	require.Error(t, err)
 
-	txNoSign := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	txNoSign := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
 		NameHash:   nameHash,
 		Fee:        2,
 		DomainName: "",
@@ -142,8 +150,8 @@ func Test_Validation_stateless_name_new(t *testing.T) {
 	err = txNoSign.ValidateFormatTx()
 	require.Error(t, err)
 
-	txRevealDomain := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	txRevealDomain := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
 		NameHash:   nameHash,
 		Fee:        2,
 		DomainName: "this should be hidden in name_new",
@@ -155,8 +163,8 @@ func Test_Validation_stateless_name_new(t *testing.T) {
 	err = txRevealDomain.ValidateFormatTx()
 	require.Error(t, err)
 
-	txRevealValue := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	txRevealValue := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
 		NameHash:   nameHash,
 		Fee:        2,
 		DomainName: "",
@@ -168,8 +176,8 @@ func Test_Validation_stateless_name_new(t *testing.T) {
 	err = txRevealValue.ValidateFormatTx()
 	require.Error(t, err)
 
-	txRevealSalt := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	txRevealSalt := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
 		NameHash:   nameHash,
 		Fee:        2,
 		DomainName: "",
@@ -194,8 +202,8 @@ func Test_Validation_stateless_name_first_update(t *testing.T) {
 
 	signature := []byte("very strong signing")
 
-	tx := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	tx := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
 		NameHash:   nameHash,
 		Fee:        fee,
 		DomainName: "example.bit",
@@ -209,8 +217,8 @@ func Test_Validation_stateless_name_first_update(t *testing.T) {
 
 	require.NoError(t, err)
 
-	txWrongHash := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	txWrongHash := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
 		NameHash:   []byte("wrong hash"),
 		Fee:        fee,
 		DomainName: "example.bit",
@@ -223,8 +231,8 @@ func Test_Validation_stateless_name_first_update(t *testing.T) {
 
 	require.Error(t, err)
 
-	txWrongType := &Transaction{FromOwner: sender,
-		Type:       TxNameNew,
+	txWrongType := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameNew,
 		NameHash:   nameHash,
 		Fee:        fee,
 		DomainName: "example.bit",
@@ -237,8 +245,8 @@ func Test_Validation_stateless_name_first_update(t *testing.T) {
 	err = txWrongType.ValidateFormatTx()
 	require.Error(t, err)
 
-	txInsufficientFee := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	txInsufficientFee := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
 		NameHash:   nameHash,
 		Fee:        0,
 		DomainName: "example.bit",
@@ -250,8 +258,8 @@ func Test_Validation_stateless_name_first_update(t *testing.T) {
 	err = txInsufficientFee.ValidateFormatTx()
 	require.Error(t, err)
 
-	txNoSign := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	txNoSign := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
 		NameHash:   nameHash,
 		Fee:        2,
 		DomainName: "example.bit",
@@ -263,8 +271,8 @@ func Test_Validation_stateless_name_first_update(t *testing.T) {
 	err = txNoSign.ValidateFormatTx()
 	require.Error(t, err)
 
-	txNoDomain := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	txNoDomain := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
 		NameHash:   nameHash,
 		Fee:        2,
 		DomainName: "",
@@ -276,8 +284,8 @@ func Test_Validation_stateless_name_first_update(t *testing.T) {
 	err = txNoDomain.ValidateFormatTx()
 	require.Error(t, err)
 
-	txNoValue := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	txNoValue := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
 		NameHash:   nameHash,
 		Fee:        2,
 		DomainName: "example.bit",
@@ -301,8 +309,8 @@ func Test_Validation_stateless_name_update(t *testing.T) {
 
 	signature := []byte("very strong signing")
 
-	tx := &Transaction{FromOwner: sender,
-		Type:       TxNameUpdate,
+	tx := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameUpdate,
 		NameHash:   nameHash,
 		Fee:        fee,
 		DomainName: "example.bit",
@@ -316,8 +324,8 @@ func Test_Validation_stateless_name_update(t *testing.T) {
 
 	require.NoError(t, err)
 
-	txWrongType := &Transaction{FromOwner: sender,
-		Type:       TxNameNew,
+	txWrongType := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameNew,
 		NameHash:   nameHash,
 		Fee:        fee,
 		DomainName: "example.bit",
@@ -330,8 +338,8 @@ func Test_Validation_stateless_name_update(t *testing.T) {
 	err = txWrongType.ValidateFormatTx()
 	require.Error(t, err)
 
-	txInsufficientFee := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	txInsufficientFee := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
 		NameHash:   nameHash,
 		Fee:        0,
 		DomainName: "example.bit",
@@ -343,8 +351,8 @@ func Test_Validation_stateless_name_update(t *testing.T) {
 	err = txInsufficientFee.ValidateFormatTx()
 	require.Error(t, err)
 
-	txNoSign := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	txNoSign := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
 		NameHash:   nameHash,
 		Fee:        2,
 		DomainName: "example.bit",
@@ -356,8 +364,8 @@ func Test_Validation_stateless_name_update(t *testing.T) {
 	err = txNoSign.ValidateFormatTx()
 	require.Error(t, err)
 
-	txNoDomain := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	txNoDomain := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
 		NameHash:   nameHash,
 		Fee:        2,
 		DomainName: "",
@@ -369,8 +377,8 @@ func Test_Validation_stateless_name_update(t *testing.T) {
 	err = txNoDomain.ValidateFormatTx()
 	require.Error(t, err)
 
-	txNoValue := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	txNoValue := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
 		NameHash:   nameHash,
 		Fee:        2,
 		DomainName: "example.bit",
@@ -386,15 +394,18 @@ func Test_Validation_stateless_name_update(t *testing.T) {
 
 func Test_Validation_stateful_name_new(t *testing.T) {
 
-	ns := NameCoinState{commitments: make(map[string]*nameCommitEntry), domains: make(map[string]*domainEntry)}
+	transp := channel.NewTransport()
+
+	testNode := z.NewTestNode(t, peerFac, transp, "127.0.0.1:0")
+
 	sender := "peer1"
 	fee := uint64(2)
 	nameHash := []byte("abc")
 
 	signature := []byte("very strong signing")
 
-	tx := &Transaction{FromOwner: sender,
-		Type:       TxNameNew,
+	tx := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameNew,
 		NameHash:   nameHash,
 		Fee:        fee,
 		DomainName: "",
@@ -404,20 +415,13 @@ func Test_Validation_stateful_name_new(t *testing.T) {
 		Signature:  signature,
 	}
 
-	err := ns.ValidateStateTx(tx, 0)
+	err := testNode.ValidateStateTx(tx, 0)
 	require.NoError(t, err)
 
-	commit := &nameCommitEntry{FromOwner: tx.FromOwner,
-		NameHash:     tx.NameHash,
-		Fee:          tx.Fee,
-		CommitHeight: 0,
-		Signature:    signature}
+	testNode.ProcessNameNewEntry(tx, 0)
 
-	HashHex := hex.EncodeToString(tx.NameHash)
-	ns.commitments[HashHex] = commit
-
-	txAlreadyUsed := &Transaction{FromOwner: sender,
-		Type:       TxNameNew,
+	txAlreadyUsed := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameNew,
 		NameHash:   nameHash,
 		Fee:        fee,
 		DomainName: "",
@@ -426,13 +430,15 @@ func Test_Validation_stateful_name_new(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = ns.ValidateStateTx(txAlreadyUsed, b.height)
+	err = testNode.ValidateStateTx(txAlreadyUsed, b.height)
 	require.Error(t, err)
 
 }
 func Test_Validation_stateful_name_firstupdate(t *testing.T) {
 
-	ns := NameCoinState{commitments: make(map[string]*nameCommitEntry), domains: make(map[string]*domainEntry)}
+	transp := channel.NewTransport()
+
+	testNode := z.NewTestNode(t, peerFac, transp, "127.0.0.1:0", z.WithTotalPeers(1), z.WithPaxosID(1))
 	sender := "peer1"
 	fee := uint64(2)
 	hash := []byte("a153c967a5c372bac20281612dddc6a0437750fa582ae978059988f5a2c19f56")
@@ -442,8 +448,8 @@ func Test_Validation_stateful_name_firstupdate(t *testing.T) {
 
 	signature := []byte("very strong signing")
 
-	tx := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	tx := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
 		NameHash:   nameHash,
 		Fee:        fee,
 		DomainName: "example.bit",
@@ -453,21 +459,11 @@ func Test_Validation_stateful_name_firstupdate(t *testing.T) {
 		Signature:  signature,
 	}
 	//name first update should correspond to a commit
-	err := ns.ValidateStateTx(tx, b.getHeight())
+	err := testNode.ValidateStateTx(tx, b.getHeight())
 	require.Error(t, err)
 
-	commit := &nameCommitEntry{FromOwner: tx.FromOwner,
-		NameHash:     tx.NameHash,
-		Fee:          tx.Fee,
-		CommitHeight: 0,
-		Signature:    signature}
-
-	HashHex := hex.EncodeToString(tx.NameHash)
-	ns.commitments[HashHex] = commit
-
-	// Valid transaction
-	txValid := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	txCommit := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameNew,
 		NameHash:   nameHash,
 		Fee:        fee,
 		DomainName: "example.bit",
@@ -476,12 +472,26 @@ func Test_Validation_stateful_name_firstupdate(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = ns.ValidateStateTx(txValid, b.height)
+
+	err = testNode.ProcessNameNewEntry(txCommit, 0)
+	require.NoError(t, err)
+	// Valid peer.Transaction
+	txValid := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
+		NameHash:   nameHash,
+		Fee:        fee,
+		DomainName: "example.bit",
+		Value:      "data",
+		Salt:       []byte("mysalt"),
+		ToOwner:    "",
+		Signature:  signature,
+	}
+	err = testNode.ValidateStateTx(txValid, b.height)
 	require.NoError(t, err)
 
 	b.height = 80
-	txExpired := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	txExpired := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
 		NameHash:   nameHash,
 		Fee:        fee,
 		DomainName: "example.bit",
@@ -491,21 +501,26 @@ func Test_Validation_stateful_name_firstupdate(t *testing.T) {
 		Signature:  signature,
 	}
 	//expired commit
-	err = ns.ValidateStateTx(txExpired, b.height)
+	err = testNode.ValidateStateTx(txExpired, b.height)
 	require.Error(t, err)
 }
 func Test_Validation_stateful_name_update(t *testing.T) {
 
-	ns := NameCoinState{commitments: make(map[string]*nameCommitEntry), domains: make(map[string]*domainEntry)}
+	transp := channel.NewTransport()
+
+	testNode := z.NewTestNode(t, peerFac, transp, "127.0.0.1:0", z.WithTotalPeers(1), z.WithPaxosID(1))
+
 	sender := "peer1"
 	fee := uint64(2)
-	nameHash := []byte("abc")
+	hash := []byte("a153c967a5c372bac20281612dddc6a0437750fa582ae978059988f5a2c19f56")
+	//hash must be raw bytes, not hex-encoded
+	nameHash, _ := hex.DecodeString(string(hash))
 	b := &BlockChain{height: 3}
 
 	signature := []byte("very strong signing")
 	// No domain update
-	tx := &Transaction{FromOwner: sender,
-		Type:       TxNameUpdate,
+	tx := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameUpdate,
 		NameHash:   nil,
 		Fee:        fee,
 		DomainName: "example.bit",
@@ -514,21 +529,40 @@ func Test_Validation_stateful_name_update(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err := ns.ValidateStateTx(tx, b.height)
+
+	err := testNode.ValidateStateTx(tx, b.height)
 	require.Error(t, err)
 
-	domain := &domainEntry{Domain: tx.DomainName,
-		Owner:            sender,
-		Value:            "Newdata",
-		NameHash:         tx.NameHash,
-		RegisteredHeight: 2,
-		ExpireHeight:     4,
+	txNameNew := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameNew,
+		NameHash:   nameHash,
+		Fee:        fee,
+		DomainName: "",
+		Value:      "",
+		Salt:       nil,
+		ToOwner:    "",
+		Signature:  signature,
 	}
+	// Register a new name_new transaction
+	err = testNode.ProcessNameNewEntry(txNameNew, b.getHeight())
+	require.NoError(t, err)
 
-	ns.domains["example.bit"] = domain
+	txFirstUpdate := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
+		NameHash:   nil,
+		Fee:        fee,
+		DomainName: "example.bit",
+		Value:      "data",
+		Salt:       []byte("mysalt"),
+		ToOwner:    "",
+		Signature:  signature,
+	}
+	// Reveal the domain name and update transactions state state
+	err = testNode.ProcessNameFirstUpdatate(txFirstUpdate, 2)
+	require.NoError(t, err)
 
-	txValid := &Transaction{FromOwner: sender,
-		Type:       TxNameUpdate,
+	txUpdate := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameUpdate,
 		NameHash:   nil,
 		Fee:        fee,
 		DomainName: "example.bit",
@@ -537,13 +571,14 @@ func Test_Validation_stateful_name_update(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = ns.ValidateStateTx(txValid, b.height)
+	// Validate the update (conform to the state of the blockchain)
+	err = testNode.ValidateStateTx(txUpdate, b.height)
 	require.NoError(t, err)
 
-	b.height = 5
+	b.height = 3655
 	// Expired Block
-	txExpired := &Transaction{FromOwner: sender,
-		Type:       TxNameFirstUpdate,
+	txExpired := &peer.Transaction{FromOwner: sender,
+		Type:       peer.TxNameFirstUpdate,
 		NameHash:   nameHash,
 		Fee:        fee,
 		DomainName: "example.bit",
@@ -552,6 +587,7 @@ func Test_Validation_stateful_name_update(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = ns.ValidateStateTx(txExpired, b.height)
+	// Expired domain should not be updated after expiration
+	err = testNode.ValidateStateTx(txExpired, b.height)
 	require.Error(t, err)
 }

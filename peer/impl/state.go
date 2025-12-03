@@ -7,12 +7,14 @@
 package impl
 
 import (
+	"encoding/hex"
 	"sync"
 	"time"
 
 	"go.dedis.ch/cs438/peer"
 	"go.dedis.ch/cs438/transport"
 	"go.dedis.ch/cs438/types"
+	"golang.org/x/xerrors"
 )
 
 // ============================================================================
@@ -188,6 +190,41 @@ func getNameCoinState(n *node) *NameCoinState {
 		return v.(*NameCoinState)
 	}
 	return ns
+}
+func setNameNewEntry(n *node, tx *peer.Transaction, commitHeight uint64) error {
+	if tx.Type != peer.TxNameNew {
+		return xerrors.Errorf("not a name_new transaction")
+	}
+
+	ns := getNameCoinState(n)
+	ns.mu.RLock()
+	defer ns.mu.RUnlock()
+	nameHashHex := hex.EncodeToString(tx.NameHash)
+	ns.commitments[nameHashHex] = &nameCommitEntry{FromOwner: tx.FromOwner,
+		NameHash:     tx.NameHash,
+		Fee:          tx.Fee,
+		CommitHeight: commitHeight,
+		Signature:    tx.Signature}
+
+	return nil
+}
+
+func setNameFirstUpdateEntry(n *node, tx *peer.Transaction, registeredHeight uint64) error {
+	if tx.Type != peer.TxNameFirstUpdate {
+		return xerrors.Errorf("not a name_firsupdate transaction")
+	}
+	ns := getNameCoinState(n)
+	ns.mu.RLock()
+	defer ns.mu.RUnlock()
+
+	ns.domains[tx.DomainName] = &domainEntry{Domain: tx.DomainName,
+		Owner:            tx.FromOwner,
+		Value:            tx.Value,
+		NameHash:         tx.NameHash,
+		RegisteredHeight: registeredHeight,
+		ExpireHeight:     registeredHeight + peer.ExpirationDelay}
+
+	return nil
 }
 
 // ============================================================================
