@@ -17,15 +17,14 @@ type NameCoinTX interface {
 	//Processing of the transactions
 	ProcessNameNewEntry(tx *Transaction, commitHeight uint64) error
 	ProcessNameFirstUpdatate(tx *Transaction, registeredHeight uint64) error
-
-	//Information about transaction
-	GetType() TxType
-	GetOwner() string
+	ProcessNameUpdate(tx *Transaction)
+	ApplyTx(tx *Transaction) error // Apply the transaction to namecoin state
 
 	//Transaction action
-	BroadcastTx()   // Broadcast a transaction
-	ApplyTx() error // Apply the transaction to the blockchain
-	Sign() error
+	RegisterDomain(name string, fee uint8) error
+	Transfer(name string, from string, to string, fee uint8) error
+	Renew(name string, fee uint8) error
+	Sign(tx *Transaction) (*Transaction, error) // Cryptographically signs a transaction with privat keys of node
 }
 
 const (

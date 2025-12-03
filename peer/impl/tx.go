@@ -103,3 +103,78 @@ func (n *node) ValidateStateTx(tx *peer.Transaction, currHeight uint64) error {
 		return xerrors.Errorf("unknown transaction type %d", tx.Type)
 	}
 }
+
+//Transaction logic
+
+func (n *node) ProcessNameNewEntry(tx *peer.Transaction, commitHeight uint64) error {
+
+	// Validation of the name_new tx
+
+	// Modification of the transactions state, commit
+	err := setNameNewEntry(n, tx, commitHeight)
+	return err
+}
+func (n *node) ProcessNameFirstUpdatate(tx *peer.Transaction, registerHeight uint64) error {
+	// Validation of the transaction
+
+	// Updates the domain name entry
+	err := setNameFirstUpdateEntry(n, tx, registerHeight)
+	return err
+}
+
+func (n *node) ProcessNameUpdate(tx *peer.Transaction) error {
+
+	// Validation of the transaction
+
+	// Update of the transactions State
+	return nil
+}
+
+func (n *node) RegisterDomain(name string, fee uint8) error {
+
+	//Create a name_new transaction
+
+	//Broadcast the transaction
+
+	//wait a few blocks
+
+	//Create a name_firstupdate
+
+	// Broadcast name_firstupdate
+
+	return nil
+}
+
+func (n *node) Transfer(name string, from string, to string, fee uint8) error {
+
+	// Create a name_update Tx
+
+	// Broadcast the name_update transaction
+
+	return nil
+
+}
+
+func (n *node) Renew(name string, fee uint8) error {
+
+	// Create a name_update Tx
+
+	// Broadcast name_update Tx
+
+	return nil
+
+}
+
+func (n *node) ApplyTx(tx *peer.Transaction) error {
+
+	//switch case on the tx Type
+
+	//call handler for given type
+
+	return nil
+}
+
+func (n *node) Sign(tx *peer.Transaction) (*peer.Transaction, error) {
+
+	return nil, nil
+}
