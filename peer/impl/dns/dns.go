@@ -24,44 +24,67 @@ type DomainTxView struct {
 	Raw    []byte
 }
 
-// TODO: implement once Transaction.Data format is decided.
-// How it should work:
-// 1. Take a block
-// 2. Inspect its TXs
-// 3. if dns op convert into DomainTxView for processing
-// 4. return slice
+// extractDomainTxsFromBlock scans a block and extracts domain transactions into a
+// higher-level view the DNS state can work with.
 func extractDomainTxsFromBlock(b *blockchain.Block) []DomainTxView {
-	var out []DomainTxView
+    var out []DomainTxView
 
-	if b == nil {
-		return out
-	}
+    if b == nil {
+        return out
+    }
 
-	for _, tx := range b.Transactions {
-		if tx == nil || len(tx.Data) == 0 {
-			continue
-		}
-		
-		// AI assisted placeholder...
-		// Here you will:
-		//   - look at tx.Data[0] as an opcode (name_new / name_firstupdate / name_update)
-		//   - parse the rest (domain, IP, arbitrary data)
-		// For now, we do nothing so DNS sees no domain transactions.
-		//
-		// Example of what you *might* do later:
-		//   op := tx.Data[0]
-		//   payload := tx.Data[1:]
-		//   switch op {
-		//   case 0x01: // name_new
-		//   case 0x02: // name_firstupdate
-		//   case 0x03: // name_update
-		//   }
+    for _, tx := range b.Transactions {
+        if tx == nil || len(tx.Data) == 0 {
+            continue
+        }
 
-		_ = tx // avoid unused warning for now
-	}
+        raw := tx.Data
+        kind := DomainTxKind(raw[0])
+        payload := raw[1:]
 
-	return out
+        switch kind {
+        case DomainTxNameNew:
+            // name_new only contains a salted hash commitment, no DNS info.
+            // We keep Raw for potential future commitment validation (salt/domain matching).
+            out = append(out, DomainTxView{
+                Kind: kind,
+                Raw:  raw,
+            })
+
+        case DomainTxNameFirstUpdate:
+            dom, ip, ok := decodeFirstUpdatePayload(payload)
+            if !ok {
+                // Malformed tx; ignore for DNS.
+                continue
+            }
+            out = append(out, DomainTxView{
+                Kind:   kind,
+                Domain: dom,
+                IPv4:   ip,
+                Raw:    raw,
+            })
+
+        case DomainTxNameUpdate:
+            dom, ip, ok := decodeUpdatePayload(payload)
+            if !ok {
+                continue
+            }
+            out = append(out, DomainTxView{
+                Kind:   kind,
+                Domain: dom,
+                IPv4:   ip,
+                Raw:    raw,
+            })
+
+        default:
+            // Unknown opcode: ignore to be forward-compatible.
+            continue
+        }
+    }
+
+    return out
 }
+
 
 type DNSRecord struct {
 	Name     string
