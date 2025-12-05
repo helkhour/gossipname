@@ -4,12 +4,12 @@ import (
 	"encoding/hex"
 	"fmt"
 
-	"go.dedis.ch/cs438/peer"
+	"go.dedis.ch/cs438/types"
 	"golang.org/x/xerrors"
 )
 
 // Validate the transaction regarding the state of the blockchain
-func (n *node) validateStateNameNewTx(tx *peer.Transaction) error {
+func (n *node) validateStateNameNewTx(tx *types.Transaction) error {
 
 	key := hex.EncodeToString(tx.NameHash)
 	ns := getNameCoinState(n)
@@ -20,16 +20,16 @@ func (n *node) validateStateNameNewTx(tx *peer.Transaction) error {
 	if _, ok := ns.commitments[key]; ok {
 		return fmt.Errorf("commitment already exists")
 	}
-	if tx.Fee < peer.NameNewFee {
+	if tx.Fee < types.NameNewFee {
 		return xerrors.Errorf("insufficient fee for name_new")
 	}
 	return nil
 
 }
 
-func (n *node) validateStateNameFirstUpdateTx(tx *peer.Transaction, height uint64) error {
+func (n *node) validateStateNameFirstUpdateTx(tx *types.Transaction, height uint64) error {
 
-	nameHash := peer.ComputeTxNameHash(tx.DomainName, tx.Salt)
+	nameHash := types.ComputeTxNameHash(tx.DomainName, tx.Salt)
 	nameHashHex := hex.EncodeToString(nameHash)
 
 	ns := getNameCoinState(n)
@@ -45,14 +45,14 @@ func (n *node) validateStateNameFirstUpdateTx(tx *peer.Transaction, height uint6
 		return xerrors.Errorf("name_new: sender is not owner")
 	}
 	//Ensure we have waited MinCommitDelay before reveal
-	if height < commit.CommitHeight+peer.MinCommitDelay {
+	if height < commit.CommitHeight+types.MinCommitDelay {
 		return xerrors.Errorf("Too early reveal")
 	}
-	if height > commit.CommitHeight+peer.MaxCommitDelay {
+	if height > commit.CommitHeight+types.MaxCommitDelay {
 		return xerrors.Errorf("Commit expired")
 	}
 
-	if tx.Fee < uint64(peer.NameFirstUpdateFee) {
+	if tx.Fee < uint64(types.NameFirstUpdateFee) {
 		return xerrors.Errorf("insufficient Fee for name_firstupdate")
 	}
 	d, ok := ns.domains[tx.DomainName]
@@ -68,7 +68,7 @@ func (n *node) validateStateNameFirstUpdateTx(tx *peer.Transaction, height uint6
 
 }
 
-func (n *node) validateStateNameUpdateTx(tx *peer.Transaction, height uint64) error {
+func (n *node) validateStateNameUpdateTx(tx *types.Transaction, height uint64) error {
 
 	ns := getNameCoinState(n)
 	ns.mu.RLock()
@@ -94,12 +94,8 @@ func isDomainExpired(d *domainEntry, height uint64) bool {
 
 	return height >= d.ExpireHeight
 }
-func (n *node) ProcessNameNewEntry(tx *peer.Transaction, commitHeight uint64) error {
-
-	err := setNameNewEntry(n, tx, commitHeight)
-	return err
-}
-func (n *node) ProcessNameFirstUpdatate(tx *peer.Transaction, registerHeight uint64) error {
-	err := setNameFirstUpdateEntry(n, tx, registerHeight)
-	return err
+func (n *node) EmbedTxMsg(tx *types.Transaction) error {
+	// Create a transport MSG from transaction
+	//transportMSG := n.conf.MessageRegistry.MarshalMessage()
+	return nil
 }

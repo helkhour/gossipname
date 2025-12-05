@@ -191,8 +191,8 @@ func getNameCoinState(n *node) *NameCoinState {
 	}
 	return ns
 }
-func setNameNewEntry(n *node, tx *peer.Transaction, commitHeight uint64) error {
-	if tx.Type != peer.TxNameNew {
+func setNameNewEntry(n *node, tx *types.Transaction, commitHeight uint64) error {
+	if tx.Type != types.TxNameNew {
 		return xerrors.Errorf("not a name_new transaction")
 	}
 
@@ -209,8 +209,8 @@ func setNameNewEntry(n *node, tx *peer.Transaction, commitHeight uint64) error {
 	return nil
 }
 
-func setNameFirstUpdateEntry(n *node, tx *peer.Transaction, registeredHeight uint64) error {
-	if tx.Type != peer.TxNameFirstUpdate {
+func setNameFirstUpdateEntry(n *node, tx *types.Transaction, registeredHeight uint64) error {
+	if tx.Type != types.TxNameFirstUpdate {
 		return xerrors.Errorf("not a name_firsupdate transaction")
 	}
 	ns := getNameCoinState(n)
@@ -222,9 +222,31 @@ func setNameFirstUpdateEntry(n *node, tx *peer.Transaction, registeredHeight uin
 		Value:            tx.Value,
 		NameHash:         tx.NameHash,
 		RegisteredHeight: registeredHeight,
-		ExpireHeight:     registeredHeight + peer.ExpirationDelay}
+		ExpireHeight:     registeredHeight + types.ExpirationDelay}
 
 	return nil
+}
+
+func deleteCommitEntry(n *node, nameHash []byte) {
+	ns := getNameCoinState(n)
+
+	ns.mu.RLock()
+	defer ns.mu.RUnlock()
+	nameHashHex := hex.EncodeToString(nameHash)
+	delete(ns.commitments, nameHashHex)
+
+}
+func updateDomain(n *node, name string, value string, currHeight uint64) {
+	ns := getNameCoinState(n)
+
+	ns.mu.RLock()
+	defer ns.mu.RUnlock()
+
+	domainEntry := ns.domains[name]
+
+	domainEntry.Value = value
+	domainEntry.ExpireHeight = currHeight + types.ExpirationDelay
+
 }
 
 // ============================================================================

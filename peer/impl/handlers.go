@@ -338,18 +338,26 @@ func (n *node) execSearchRequestMessage(m types.Message, pkt transport.Packet) e
 
 func (n *node) execPaxosPrepareMessage(m types.Message, pkt transport.Packet) error {
 	pm, ok := m.(*types.PaxosPrepareMessage)
-	if !ok { return xerrors.Errorf("paxos-prepare: wrong type") }
+	if !ok {
+		return xerrors.Errorf("paxos-prepare: wrong type")
+	}
 
-	// Only process    current step -> check if current step field matches logical clock 
-	if uint64(pm.Step) != uint64(getCurrentStep(n)) { return nil }
+	// Only process    current step -> check if current step field matches logical clock
+	if uint64(pm.Step) != uint64(getCurrentStep(n)) {
+		return nil
+	}
 
 	// Phase 1 rule: ignore if not message id >= maxID (re-promise on ==), raise ceiling only on >
 	okID, prevID, prevVal := recordPrepare(n, pm.ID)
-	if !okID { return nil }
+	if !okID {
+		return nil
+	}
 
 	// Reply PROMISE back to the proposer
 	dst := pm.Source
-	if dst == "" && pkt.Header != nil { dst = pkt.Header.Source }
+	if dst == "" && pkt.Header != nil {
+		dst = pkt.Header.Source
+	}
 
 	prom := types.PaxosPromiseMessage{
 		Step:          pm.Step,
@@ -364,14 +372,20 @@ func (n *node) execPaxosPrepareMessage(m types.Message, pkt transport.Packet) er
 
 func (n *node) execPaxosProposeMessage(m types.Message, _ transport.Packet) error {
 	pp, ok := m.(*types.PaxosProposeMessage)
-	if !ok { return xerrors.Errorf("paxos-propose: wrong type") }
+	if !ok {
+		return xerrors.Errorf("paxos-propose: wrong type")
+	}
 
 	// Accept iff id == maxID for the current step
-	if !recordPropose(n, pp.ID, pp.Value) { return nil }
+	if !recordPropose(n, pp.ID, pp.Value) {
+		return nil
+	}
 
 	// Broadcast ACCEPT **directly** (outer message name = "paxosaccept")
 	acc := types.PaxosAcceptMessage{Step: pp.Step, ID: pp.ID, Value: pp.Value}
-	if err := broadcastRumor(n, &acc); err != nil { return err }
+	if err := broadcastRumor(n, &acc); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -379,7 +393,9 @@ func (n *node) execPaxosProposeMessage(m types.Message, _ transport.Packet) erro
 
 func (n *node) execPaxosPromiseMessage(m types.Message, pkt transport.Packet) error {
 	pm, ok := m.(*types.PaxosPromiseMessage)
-	if !ok { return xerrors.Errorf("paxos-promise: wrong type" ) }
+	if !ok {
+		return xerrors.Errorf("paxos-promise: wrong type")
+	}
 
 	from := ""
 	if pkt.Header != nil {
@@ -390,7 +406,9 @@ func (n *node) execPaxosPromiseMessage(m types.Message, pkt transport.Packet) er
 	}
 
 	shouldProp, val := recordPromiseAndCheck(n, pm.Step, pm.ID, from, pm.AcceptedID, pm.AcceptedValue)
-	if !shouldProp { return nil }
+	if !shouldProp {
+		return nil
+	}
 
 	prop := types.PaxosProposeMessage{Step: pm.Step, ID: pm.ID, Value: val}
 	return broadcastRumor(n, &prop)
@@ -400,7 +418,9 @@ func (n *node) execPaxosPromiseMessage(m types.Message, pkt transport.Packet) er
 
 func (n *node) execPaxosAcceptMessage(m types.Message, _ transport.Packet) error {
 	am, ok := m.(*types.PaxosAcceptMessage)
-	if !ok { return xerrors.Errorf("paxos-accept: wrong type") }
+	if !ok {
+		return xerrors.Errorf("paxos-accept: wrong type")
+	}
 
 	cs := getConsensusState(n)
 	cs.mu.Lock()
@@ -469,4 +489,17 @@ func (n *node) execTLCMessage(m types.Message, pkt transport.Packet) error {
 		tryAdvanceClock(n)
 	}
 	return nil
+}
+
+// --------------------- Tx msg --------------------------------
+
+func (n *node) execTxMsg(m types.Message, pkt transport.Packet) error {
+
+	_, ok := m.(*types.TxMsg)
+	if !ok {
+		return xerrors.Errorf("tlc: wrong type")
+	}
+
+	return nil
+
 }
