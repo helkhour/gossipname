@@ -11,15 +11,15 @@ import (
 )
 
 // dummy interface to get the current height of blockchain
-type BlockChain struct {
-	height uint64
-}
+//type BlockChain struct {
+//	height uint64
+//}
+//
+//func (b *BlockChain) getHeight() uint64 {
+//	return b.height
+//}
 
-func (b *BlockChain) getHeight() uint64 {
-	return b.height
-}
-
-var b BlockChain
+//var b BlockChain
 
 // Create a name_new transaction
 func NewNameNewTx(from string, nameHash []byte, fee uint64, signature []byte) *types.Transaction {
@@ -115,7 +115,7 @@ func (n *node) ProcessNameNewEntry(tx *types.Transaction, commitHeight uint64) e
 	if err != nil {
 		return xerrors.Errorf("tx format error: %w", err)
 	}
-	err = n.ValidateStateTx(tx, b.getHeight())
+	err = n.ValidateStateTx(tx, uint64(n.GetBlockchain().LastBlock().Index))
 	if err != nil {
 		return xerrors.Errorf("tx state error: %w", err)
 	}
@@ -155,14 +155,14 @@ func (n *node) ProcessNameUpdate(tx *types.Transaction) error {
 		return xerrors.Errorf("tx format error:")
 	}
 
-	err = n.ValidateStateTx(tx, b.getHeight())
+	err = n.ValidateStateTx(tx, uint64(n.GetBlockchain().LastBlock().Index))
 	if err != nil {
 		return xerrors.Errorf("tx state error: %w", err)
 	}
 	// Update of the transactions State
 	// replace the value store in domain and extend Expiration by
 	// Expiration Delay
-	updateDomain(n, tx.DomainName, tx.Value, b.getHeight())
+	updateDomain(n, tx.DomainName, tx.Value, uint64(n.GetBlockchain().LastBlock().Index))
 
 	return nil
 }

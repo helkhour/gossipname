@@ -428,7 +428,7 @@ func Test_Validation_stateful_name_new(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = testNode.ValidateStateTx(txAlreadyUsed, b.height)
+	err = testNode.ValidateStateTx(txAlreadyUsed, 0)
 	require.Error(t, err)
 
 }
@@ -442,7 +442,7 @@ func Test_Validation_stateful_name_firstupdate(t *testing.T) {
 	hash := []byte("a153c967a5c372bac20281612dddc6a0437750fa582ae978059988f5a2c19f56")
 	//hash must be raw bytes, not hex-encoded
 	nameHash, _ := hex.DecodeString(string(hash))
-	b := BlockChain{height: 20}
+	bHeight := 20
 
 	signature := []byte("very strong signing")
 
@@ -457,7 +457,7 @@ func Test_Validation_stateful_name_firstupdate(t *testing.T) {
 		Signature:  signature,
 	}
 	//name first update should correspond to a commit
-	err := testNode.ValidateStateTx(tx, b.getHeight())
+	err := testNode.ValidateStateTx(tx, uint64(bHeight))
 	require.Error(t, err)
 
 	txCommit := &types.Transaction{FromOwner: sender,
@@ -484,10 +484,10 @@ func Test_Validation_stateful_name_firstupdate(t *testing.T) {
 		ToOwner:    "",
 		Signature:  signature,
 	}
-	err = testNode.ValidateStateTx(txValid, b.height)
+	err = testNode.ValidateStateTx(txValid, uint64(bHeight))
 	require.NoError(t, err)
 
-	b.height = 80
+	bHeight = 80
 	txExpired := &types.Transaction{FromOwner: sender,
 		Type:       types.TxNameFirstUpdate,
 		NameHash:   nameHash,
@@ -499,7 +499,7 @@ func Test_Validation_stateful_name_firstupdate(t *testing.T) {
 		Signature:  signature,
 	}
 	//expired commit
-	err = testNode.ValidateStateTx(txExpired, b.height)
+	err = testNode.ValidateStateTx(txExpired, uint64(bHeight))
 	require.Error(t, err)
 }
 func Test_Validation_stateful_name_update(t *testing.T) {
@@ -513,7 +513,8 @@ func Test_Validation_stateful_name_update(t *testing.T) {
 	hash := []byte("a153c967a5c372bac20281612dddc6a0437750fa582ae978059988f5a2c19f56")
 	//hash must be raw bytes, not hex-encoded
 	nameHash, _ := hex.DecodeString(string(hash))
-	b := &BlockChain{height: 3}
+	bHeight := 3
+	//:= &BlockChain{height: 3}
 
 	signature := []byte("very strong signing")
 	// No domain update
@@ -528,7 +529,7 @@ func Test_Validation_stateful_name_update(t *testing.T) {
 		Signature:  signature,
 	}
 
-	err := testNode.ValidateStateTx(tx, b.height)
+	err := testNode.ValidateStateTx(tx, uint64(bHeight))
 	require.Error(t, err)
 
 	txNameNew := &types.Transaction{FromOwner: sender,
@@ -542,7 +543,7 @@ func Test_Validation_stateful_name_update(t *testing.T) {
 		Signature:  signature,
 	}
 	// Register a new name_new transaction
-	err = testNode.ProcessNameNewEntry(txNameNew, b.getHeight())
+	err = testNode.ProcessNameNewEntry(txNameNew, uint64(bHeight))
 	require.NoError(t, err)
 
 	txFirstUpdate := &types.Transaction{FromOwner: sender,
@@ -556,7 +557,7 @@ func Test_Validation_stateful_name_update(t *testing.T) {
 		Signature:  signature,
 	}
 	// Reveal the domain name and update transactions state state
-	err = testNode.ProcessNameFirstUpdatate(txFirstUpdate, b.getHeight()+types.MinCommitDelay)
+	err = testNode.ProcessNameFirstUpdatate(txFirstUpdate, uint64(uint64(bHeight)+types.MinCommitDelay))
 	require.NoError(t, err)
 
 	txUpdate := &types.Transaction{FromOwner: sender,
@@ -570,10 +571,10 @@ func Test_Validation_stateful_name_update(t *testing.T) {
 		Signature:  signature,
 	}
 	// Validate the update (conform to the state of the blockchain)
-	err = testNode.ValidateStateTx(txUpdate, b.height)
+	err = testNode.ValidateStateTx(txUpdate, uint64(bHeight))
 	require.NoError(t, err)
 
-	b.height = 3655
+	bHeight = 3655
 	// Expired Block
 	txExpired := &types.Transaction{FromOwner: sender,
 		Type:       types.TxNameFirstUpdate,
@@ -586,6 +587,6 @@ func Test_Validation_stateful_name_update(t *testing.T) {
 		Signature:  signature,
 	}
 	// Expired domain should not be updated after expiration
-	err = testNode.ValidateStateTx(txExpired, b.height)
+	err = testNode.ValidateStateTx(txExpired, uint64(bHeight))
 	require.Error(t, err)
 }
