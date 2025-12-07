@@ -180,42 +180,92 @@ func (n *node) RegisterDomain(name string, fee uint64) error {
 
 	signature := n.Sign(name)
 
-	tx := NewNameNewTx(n.conf.Socket.GetAddress(), nameHash, fee, signature)
+	txNameNew := NewNameNewTx(n.conf.Socket.GetAddress(), nameHash, fee, signature)
 	// Validate the format of the transaction
-	err := tx.ValidateFormatTx()
+	err := txNameNew.ValidateFormatTx()
 
 	if err != nil {
 		return xerrors.Errorf("tx format error: %w", err)
 	}
 	// Embed the transaction within a msg
+	txMsg := &types.TxMsg{Tx: *txNameNew}
 
+	transportMsg, err := n.conf.MessageRegistry.MarshalMessage(txMsg)
+
+	if err != nil {
+		return xerrors.Errorf("Error marshalling tx msg: %w", err)
+	}
 	// Broadcast the transaction
-	//n.Broadcast()
+	n.Broadcast(transportMsg)
 
-	// Wait a few blocks
-
+	// Wait a few blocks (this should be blocking)
+	n.waitBlocks()
 	// Create a name_firstupdate
+	txFirstUpdate := NewNameFirstUpdateTx(n.conf.Socket.GetAddress(),
+		name,
+		salt,
+		n.conf.Socket.GetAddress(),
+		fee,
+		signature)
+	txFiUpMsg := &types.TxMsg{Tx: *txFirstUpdate}
+
+	transportMsgFU, err := n.conf.MessageRegistry.MarshalMessage(txFiUpMsg)
+	if err != nil {
+		return xerrors.Errorf("error marshalling name_firstupdate tx : %w", err)
+	}
 
 	// Broadcast name_firstupdate
+	n.Broadcast(transportMsgFU)
 
 	return nil
 }
 
-func (n *node) Transfer(name string, from string, to string, fee uint8) error {
+func (n *node) Transfer(name string, from string, to string, fee uint64) error {
 
 	// Create a name_update Tx
+	txNameUpdate := NewNameUpdateTx(from, name, to, fee, n.Sign(n.conf.Socket.GetAddress()))
 
+	err := txNameUpdate.ValidateFormatTx()
+	if err != nil {
+		return xerrors.Errorf("error formating tx: %w", err)
+	}
+	err = n.ValidateStateTx(txNameUpdate, uint64(n.GetBlockchain().LastBlock().Index))
+	if err != nil {
+		return xerrors.Errorf("error tx state: %w", err)
+	}
+
+	txMsg := &types.TxMsg{Tx: *txNameUpdate}
+
+	transportMsg, err := n.conf.MessageRegistry.MarshalMessage(txMsg)
+
+	if err != nil {
+		return xerrors.Errorf("error marshalling name_update: %w", err)
+	}
 	// Broadcast the name_update transaction
+	n.Broadcast(transportMsg)
 
 	return nil
 
 }
 
-func (n *node) Renew(name string, fee uint8) error {
+func (n *node) Renew(name string, fee uint64) error {
+	// Retrieve current value for domain
+	// eithe assume its IP or go in dns ?
+	// I guess we can assume its the node IP
+	// as we sign each transaction
 
 	// Create a name_update Tx
-
+	addr := n.conf.Socket.GetAddress()
+	txNameUpdate := NewNameUpdateTx(addr, name, addr, fee, n.Sign(addr))
 	// Broadcast name_update Tx
+	txMsg := &types.TxMsg{Tx: *txNameUpdate}
+	transportMsg, err := n.conf.MessageRegistry.MarshalMessage(txMsg)
+
+	if err != nil {
+		return xerrors.Errorf("error marshalling tx msg: %w", err)
+	}
+
+	n.Broadcast(transportMsg)
 
 	return nil
 
@@ -224,8 +274,27 @@ func (n *node) Renew(name string, fee uint8) error {
 func (n *node) ApplyTx(tx *types.Transaction) error {
 
 	//switch case on the tx Type
+	switch tx.Type {
+	case types.TxNameNew:
+		err := n.ProcessNameNewEntry(tx, uint64(n.GetBlockchain().LastBlock().Index))
+		if err != nil {
+			return xerrors.Errorf("error processing tx name_new: %w", err)
+		}
+	case types.TxNameFirstUpdate:
+		err := n.ProcessNameFirstUpdatate(tx, uint64(n.GetBlockchain().LastBlock().Index))
 
-	//call handler for given type
+		if err != nil {
+			return xerrors.Errorf("error processing tx name_firstupdate: %w", err)
+		}
+	case types.TxNameUpdate:
+		err := n.ProcessNameUpdate(tx)
+
+		if err != nil {
+			return xerrors.Errorf("error process tx name_update: %w", err)
+		}
+	default:
+		return xerrors.Errorf("Unknown type: %w", tx.Type)
+	}
 
 	return nil
 }

@@ -16,7 +16,7 @@ func (msg TxMsg) Name() string {
 }
 
 func (msg TxMsg) String() string {
-	return fmt.Sprintf("{txmsg %d from %s}", msg.tx.Type, msg.tx.FromOwner)
+	return fmt.Sprintf("{txmsg %d from %s}", msg.Tx.Type, msg.Tx.FromOwner)
 
 }
 

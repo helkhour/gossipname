@@ -9,14 +9,14 @@ type NameCoinTX interface {
 	ValidateStateTx(tx *types.Transaction, height uint64) error // Validate that the transaction is valid regarding the blockchain state
 
 	//Processing of the transactions
-	ProcessNameNewEntry(tx *types.Transaction, commitHeight uint64) error
-	ProcessNameFirstUpdatate(tx *types.Transaction, registeredHeight uint64) error
-	ProcessNameUpdate(tx *types.Transaction) error
-	ApplyTx(tx *types.Transaction) error // Apply the transaction to namecoin state
+	ProcessNameNewEntry(tx *types.Transaction, commitHeight uint64) error          // for now in API for testing purposes
+	ProcessNameFirstUpdatate(tx *types.Transaction, registeredHeight uint64) error // for now in API for testing purposes
+	ProcessNameUpdate(tx *types.Transaction) error                                 // for now in API for testing purposes
+	ApplyTx(tx *types.Transaction) error                                           // Apply the transaction to namecoin state
 
 	//Transaction action
 	RegisterDomain(name string, fee uint64) error
-	Transfer(name string, from string, to string, fee uint8) error
-	Renew(name string, fee uint8) error
+	Transfer(name string, from string, to string, fee uint64) error
+	Renew(name string, fee uint64) error
 	Sign(addr string) []byte // Cryptographically signs a transaction with privat keys of node
 }

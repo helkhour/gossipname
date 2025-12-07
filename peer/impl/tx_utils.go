@@ -99,3 +99,12 @@ func (n *node) EmbedTxMsg(tx *types.Transaction) error {
 	//transportMSG := n.conf.MessageRegistry.MarshalMessage()
 	return nil
 }
+func (n *node) waitBlocks() {
+	// This blocks until enough block are registered,
+	// Currently when trying to register the first block,
+	// it will then loop forever as no block can be registered
+	registeredHeight := n.GetBlockchain().LastBlock().Index
+	for registeredHeight+int(types.MinCommitDelay) > n.GetBlockchain().LastBlock().Index {
+
+	}
+}

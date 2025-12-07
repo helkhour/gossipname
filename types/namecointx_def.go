@@ -17,7 +17,7 @@ const (
 )
 
 type TxMsg struct {
-	tx Transaction
+	Tx Transaction
 }
 
 // Transaction implements NameCoinTX
