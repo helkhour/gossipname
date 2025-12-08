@@ -494,12 +494,18 @@ func (n *node) execTLCMessage(m types.Message, pkt transport.Packet) error {
 // --------------------- Tx msg --------------------------------
 
 func (n *node) execTxMsg(m types.Message, pkt transport.Packet) error {
-
-	_, ok := m.(*types.TxMsg)
+	txMsg, ok := m.(*types.TxMsg)
 	if !ok {
-		return xerrors.Errorf("tlc: wrong type")
+		return xerrors.Errorf("txmsg: wrong type")
 	}
 
-	return nil
+	// Basic format check; if invalid, just drop it.
+	if err := txMsg.Tx.ValidateFormatTx(); err != nil {
+		plog.Warn().Err(err).Msg("dropping malformed tx")
+		return nil
+	}
 
+	// Enqueue for mining into a future block.
+	addPendingTx(n, &txMsg.Tx)
+	return nil
 }

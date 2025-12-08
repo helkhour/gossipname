@@ -2,11 +2,55 @@ package impl
 
 import (
 	"encoding/hex"
+	"time"
 	"fmt"
+	"bytes"
 
 	"go.dedis.ch/cs438/types"
+	"go.dedis.ch/cs438/peer/impl/blockchain"
 	"golang.org/x/xerrors"
 )
+
+func (n *node) miningLoop(stop <-chan struct{}, interval time.Duration) {
+    t := time.NewTicker(interval)
+    defer t.Stop()
+
+    for {
+        select {
+        case <-stop:
+            return
+        case <-t.C:
+            n.MinePendingBlock()
+        }
+    }
+}
+
+// encode a Namecoin-style transaction into a PoW blockchain.Transaction
+func encodeNamecoinTxToBlockTx(tx *types.Transaction) *blockchain.Transaction {
+    var op byte
+    switch tx.Type {
+    case types.TxNameNew:
+        op = 0 // DomainTxNameNew
+    case types.TxNameFirstUpdate:
+        op = 1 // DomainTxNameFirstUpdate
+    case types.TxNameUpdate:
+        op = 2 // DomainTxNameUpdate
+    default:
+        return nil
+    }
+
+    buf := &bytes.Buffer{}
+    buf.WriteByte(op)
+
+    // name_firstupdate / name_update carry domain + value (used as IPv4 in DNS)
+    if tx.Type == types.TxNameFirstUpdate || tx.Type == types.TxNameUpdate {
+        buf.WriteString(tx.DomainName)
+        buf.WriteByte(0) // separator
+        buf.WriteString(tx.Value)
+    }
+
+    return blockchain.NewTransaction(buf.Bytes())
+}
 
 // Validate the transaction regarding the state of the blockchain
 func (n *node) validateStateNameNewTx(tx *types.Transaction) error {
