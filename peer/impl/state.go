@@ -7,12 +7,14 @@
 package impl
 
 import (
+	"encoding/hex"
 	"sync"
 	"time"
 
 	"go.dedis.ch/cs438/peer"
 	"go.dedis.ch/cs438/transport"
 	"go.dedis.ch/cs438/types"
+	"golang.org/x/xerrors"
 )
 
 // ============================================================================
@@ -36,6 +38,7 @@ var (
 	peerConsensus sync.Map // map[*node]*consensusState
 	peerTLC       sync.Map // map[*node]*tlcState
 	peerMissing   sync.Map // map[*node]*missingState
+	peerNameCoin  sync.Map // map[*node]*NameCoinState
 )
 
 // ============================================================================
@@ -142,6 +145,108 @@ type missingState struct {
 type missingEntry struct {
 	seq uint
 	ts  time.Time
+}
+
+// ============================================================================
+// Namecoin domain registration state
+// ============================================================================
+
+type nameCommitEntry struct {
+	FromOwner    string // who broadcast name_new
+	NameHash     []byte // Hash(salt || domain)
+	Fee          uint64 // fee paid at commit time
+	CommitHeight uint64 // block / step height when name_new was applied
+	Signature    []byte // signature of the sender/owner
+}
+
+type domainEntry struct {
+	Domain           string // "example.bit"
+	Owner            string // Namecoin address / owner ID
+	Value            string // arbitrary data (IP, JSON, etc.)
+	NameHash         []byte // original commitment hash (for reference)
+	RegisteredHeight uint64 // when firstupdate was confirmed
+	ExpireHeight     uint64 // block height when domain expires
+}
+type NameCoinState struct {
+	mu sync.RWMutex
+	// Pending commitments from name_new: hex(NameHash) -> commit
+	commitments map[string]*nameCommitEntry
+
+	// Registered domains: domain name -> record
+	domains map[string]*domainEntry
+}
+
+func getNameCoinState(n *node) *NameCoinState {
+	if v, ok := peerNameCoin.Load(n); ok {
+		return v.(*NameCoinState)
+	}
+
+	ns := &NameCoinState{
+		commitments: make(map[string]*nameCommitEntry),
+		domains:     make(map[string]*domainEntry),
+	}
+
+	if v, loaded := peerNameCoin.LoadOrStore(n, ns); loaded {
+		return v.(*NameCoinState)
+	}
+	return ns
+}
+func setNameNewEntry(n *node, tx *types.Transaction, commitHeight uint64) error {
+	if tx.Type != types.TxNameNew {
+		return xerrors.Errorf("not a name_new transaction")
+	}
+
+	ns := getNameCoinState(n)
+	ns.mu.RLock()
+	defer ns.mu.RUnlock()
+	nameHashHex := hex.EncodeToString(tx.NameHash)
+	ns.commitments[nameHashHex] = &nameCommitEntry{FromOwner: tx.FromOwner,
+		NameHash:     tx.NameHash,
+		Fee:          tx.Fee,
+		CommitHeight: commitHeight,
+		Signature:    tx.Signature}
+
+	return nil
+}
+
+func setNameFirstUpdateEntry(n *node, tx *types.Transaction, registeredHeight uint64) error {
+	if tx.Type != types.TxNameFirstUpdate {
+		return xerrors.Errorf("not a name_firsupdate transaction")
+	}
+	ns := getNameCoinState(n)
+	ns.mu.RLock()
+	defer ns.mu.RUnlock()
+
+	ns.domains[tx.DomainName] = &domainEntry{Domain: tx.DomainName,
+		Owner:            tx.FromOwner,
+		Value:            tx.Value,
+		NameHash:         tx.NameHash,
+		RegisteredHeight: registeredHeight,
+		ExpireHeight:     registeredHeight + types.ExpirationDelay}
+
+	return nil
+}
+
+func deleteCommitEntry(n *node, nameHash []byte) {
+	ns := getNameCoinState(n)
+
+	ns.mu.RLock()
+	defer ns.mu.RUnlock()
+	nameHashHex := hex.EncodeToString(nameHash)
+	delete(ns.commitments, nameHashHex)
+
+}
+func updateDomain(n *node, name string, value string, currHeight uint64) {
+	ns := getNameCoinState(n)
+
+	ns.mu.RLock()
+	defer ns.mu.RUnlock()
+
+	domainEntry := ns.domains[name]
+
+	domainEntry.Value = value
+	domainEntry.ExpireHeight = currHeight + types.ExpirationDelay
+
 }
 
 // ============================================================================
