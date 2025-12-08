@@ -1,23 +1,24 @@
 package unit
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.dedis.ch/cs438/peer/impl"
+	"go.dedis.ch/cs438/peer/impl/blockchain"
+	"go.dedis.ch/cs438/types"
 )
 
-type mockTransaction struct {
-	txType impl.TxType
-	owner  string
-}
-
-func (m *mockTransaction) GetType() impl.TxType {
-	return m.txType
-}
-
-func (m *mockTransaction) GetOwner() string {
-	return m.owner
+// createTxWithOwner creates a blockchain.Transaction with JSON-serialized types.Transaction
+func createTxWithOwner(txType types.TxType, owner string) *blockchain.Transaction {
+	txStruct := types.Transaction{
+		Type:      txType,
+		FromOwner: owner,
+		Fee:       0, // Fee doesn't matter for tests
+	}
+	data, _ := json.Marshal(txStruct)
+	return blockchain.NewTransaction(data)
 }
 
 func Test_Tokens_NewTokenState(t *testing.T) {
@@ -61,15 +62,15 @@ func Test_Tokens_ChargeFee_SufficientFunds(t *testing.T) {
 	ts.ApplyBlockReward("alice")
 	require.Equal(t, uint64(20), ts.GetBalance("alice"))
 
-	success := ts.ChargeFee("alice", impl.TxNameNew)
+	success := ts.ChargeFee("alice", types.TxNameNew)
 	require.True(t, success)
 	require.Equal(t, uint64(18), ts.GetBalance("alice"))
 
-	success = ts.ChargeFee("alice", impl.TxNameFirstUpdate)
+	success = ts.ChargeFee("alice", types.TxNameFirstUpdate)
 	require.True(t, success)
 	require.Equal(t, uint64(16), ts.GetBalance("alice"))
 
-	success = ts.ChargeFee("alice", impl.TxNameUpdate)
+	success = ts.ChargeFee("alice", types.TxNameUpdate)
 	require.True(t, success)
 	require.Equal(t, uint64(15), ts.GetBalance("alice"))
 }
@@ -77,26 +78,26 @@ func Test_Tokens_ChargeFee_SufficientFunds(t *testing.T) {
 func Test_Tokens_ChargeFee_InsufficientFunds(t *testing.T) {
 	ts := impl.NewTokenState()
 
-	success := ts.ChargeFee("bob", impl.TxNameNew)
+	success := ts.ChargeFee("bob", types.TxNameNew)
 	require.False(t, success)
 	require.Equal(t, uint64(0), ts.GetBalance("bob"))
 
 	ts.ApplyBlockReward("bob")
 	require.Equal(t, uint64(20), ts.GetBalance("bob"))
 
-	ts.ChargeFee("bob", impl.TxNameNew)
-	ts.ChargeFee("bob", impl.TxNameNew)
-	ts.ChargeFee("bob", impl.TxNameNew)
-	ts.ChargeFee("bob", impl.TxNameNew)
-	ts.ChargeFee("bob", impl.TxNameNew)
-	ts.ChargeFee("bob", impl.TxNameNew)
-	ts.ChargeFee("bob", impl.TxNameNew)
-	ts.ChargeFee("bob", impl.TxNameNew)
-	ts.ChargeFee("bob", impl.TxNameNew)
-	ts.ChargeFee("bob", impl.TxNameNew)
+	ts.ChargeFee("bob", types.TxNameNew)
+	ts.ChargeFee("bob", types.TxNameNew)
+	ts.ChargeFee("bob", types.TxNameNew)
+	ts.ChargeFee("bob", types.TxNameNew)
+	ts.ChargeFee("bob", types.TxNameNew)
+	ts.ChargeFee("bob", types.TxNameNew)
+	ts.ChargeFee("bob", types.TxNameNew)
+	ts.ChargeFee("bob", types.TxNameNew)
+	ts.ChargeFee("bob", types.TxNameNew)
+	ts.ChargeFee("bob", types.TxNameNew)
 	require.Equal(t, uint64(0), ts.GetBalance("bob"))
 
-	success = ts.ChargeFee("bob", impl.TxNameUpdate)
+	success = ts.ChargeFee("bob", types.TxNameUpdate)
 	require.False(t, success)
 	require.Equal(t, uint64(0), ts.GetBalance("bob"))
 }
@@ -105,21 +106,21 @@ func Test_Tokens_ChargeFee_ExactBalance(t *testing.T) {
 	ts := impl.NewTokenState()
 
 	ts.ApplyBlockReward("charlie")
-	ts.ChargeFee("charlie", impl.TxNameNew)
-	ts.ChargeFee("charlie", impl.TxNameNew)
+	ts.ChargeFee("charlie", types.TxNameNew)
+	ts.ChargeFee("charlie", types.TxNameNew)
 	for ts.GetBalance("charlie") > 2 {
-		ts.ChargeFee("charlie", impl.TxNameNew)
+		ts.ChargeFee("charlie", types.TxNameNew)
 	}
 	ts.ApplyBlockReward("charlie")
-	ts.ChargeFee("charlie", impl.TxNameNew)
-	ts.ChargeFee("charlie", impl.TxNameNew)
-	ts.ChargeFee("charlie", impl.TxNameFirstUpdate)
+	ts.ChargeFee("charlie", types.TxNameNew)
+	ts.ChargeFee("charlie", types.TxNameNew)
+	ts.ChargeFee("charlie", types.TxNameFirstUpdate)
 	for ts.GetBalance("charlie") > 1 {
-		ts.ChargeFee("charlie", impl.TxNameUpdate)
+		ts.ChargeFee("charlie", types.TxNameUpdate)
 	}
 	require.Equal(t, uint64(1), ts.GetBalance("charlie"))
 
-	success := ts.ChargeFee("charlie", impl.TxNameUpdate)
+	success := ts.ChargeFee("charlie", types.TxNameUpdate)
 	require.True(t, success)
 	require.Equal(t, uint64(0), ts.GetBalance("charlie"))
 }
@@ -127,7 +128,7 @@ func Test_Tokens_ChargeFee_ExactBalance(t *testing.T) {
 func Test_Tokens_ChargeFee_EmptyOwner(t *testing.T) {
 	ts := impl.NewTokenState()
 
-	success := ts.ChargeFee("", impl.TxNameNew)
+	success := ts.ChargeFee("", types.TxNameNew)
 	require.False(t, success)
 	require.Equal(t, uint64(0), ts.GetBalance(""))
 }
@@ -138,7 +139,7 @@ func Test_Tokens_UpdateFromBlockchain_Empty(t *testing.T) {
 	ts.ApplyBlockReward("alice")
 	require.Equal(t, uint64(20), ts.GetBalance("alice"))
 
-	chain := &impl.Blockchain{Blocks: []*impl.Block{}}
+	chain := &blockchain.Blockchain{Blocks: []*blockchain.Block{}}
 	ts.UpdateFromBlockchain(chain)
 
 	require.Equal(t, uint64(0), ts.GetBalance("alice"))
@@ -148,15 +149,15 @@ func Test_Tokens_UpdateFromBlockchain_Empty(t *testing.T) {
 func Test_Tokens_UpdateFromBlockchain_SingleBlock_NoMiner(t *testing.T) {
 	ts := impl.NewTokenState()
 
-	tx1 := impl.Transaction(&mockTransaction{txType: impl.TxNameNew, owner: "alice"})
-	tx2 := impl.Transaction(&mockTransaction{txType: impl.TxNameUpdate, owner: "bob"})
+	tx1 := createTxWithOwner(types.TxNameNew, "alice")
+	tx2 := createTxWithOwner(types.TxNameUpdate, "bob")
 
-	block := &impl.Block{
+	block := &blockchain.Block{
 		Index:        0,
-		Transactions: []*impl.Transaction{&tx1, &tx2},
+		Transactions: []*blockchain.Transaction{tx1, tx2},
 	}
 
-	chain := &impl.Blockchain{Blocks: []*impl.Block{block}}
+	chain := &blockchain.Blockchain{Blocks: []*blockchain.Block{block}}
 	ts.UpdateFromBlockchain(chain)
 
 	require.Equal(t, uint64(0), ts.GetBalance("alice"))
@@ -166,12 +167,12 @@ func Test_Tokens_UpdateFromBlockchain_SingleBlock_NoMiner(t *testing.T) {
 func Test_Tokens_UpdateFromBlockchain_GenesisBlock(t *testing.T) {
 	ts := impl.NewTokenState()
 
-	block := &impl.Block{
+	block := &blockchain.Block{
 		Index:        0,
-		Transactions: []*impl.Transaction{},
+		Transactions: []*blockchain.Transaction{},
 	}
 
-	chain := &impl.Blockchain{Blocks: []*impl.Block{block}}
+	chain := &blockchain.Blockchain{Blocks: []*blockchain.Block{block}}
 	ts.UpdateFromBlockchain(chain)
 
 	require.Equal(t, uint64(0), ts.GetBalance("miner1"))
@@ -180,18 +181,18 @@ func Test_Tokens_UpdateFromBlockchain_GenesisBlock(t *testing.T) {
 func Test_Tokens_UpdateFromBlockchain_MultipleBlocks(t *testing.T) {
 	ts := impl.NewTokenState()
 
-	block0 := &impl.Block{
+	block0 := &blockchain.Block{
 		Index:        0,
-		Transactions: []*impl.Transaction{},
+		Transactions: []*blockchain.Transaction{},
 	}
 
-	tx1 := impl.Transaction(&mockTransaction{txType: impl.TxNameNew, owner: "alice"})
-	block1 := &impl.Block{
+	tx1 := createTxWithOwner(types.TxNameNew, "alice")
+	block1 := &blockchain.Block{
 		Index:        1,
-		Transactions: []*impl.Transaction{&tx1},
+		Transactions: []*blockchain.Transaction{tx1},
 	}
 
-	chain := &impl.Blockchain{Blocks: []*impl.Block{block0, block1}}
+	chain := &blockchain.Blockchain{Blocks: []*blockchain.Block{block0, block1}}
 	ts.UpdateFromBlockchain(chain)
 
 	require.Equal(t, uint64(0), ts.GetBalance("alice"))
@@ -200,16 +201,16 @@ func Test_Tokens_UpdateFromBlockchain_MultipleBlocks(t *testing.T) {
 func Test_Tokens_UpdateFromBlockchain_TransactionFees(t *testing.T) {
 	ts := impl.NewTokenState()
 
-	tx1 := impl.Transaction(&mockTransaction{txType: impl.TxNameNew, owner: "alice"})
-	tx2 := impl.Transaction(&mockTransaction{txType: impl.TxNameFirstUpdate, owner: "bob"})
-	tx3 := impl.Transaction(&mockTransaction{txType: impl.TxNameUpdate, owner: "charlie"})
+	tx1 := createTxWithOwner(types.TxNameNew, "alice")
+	tx2 := createTxWithOwner(types.TxNameFirstUpdate, "bob")
+	tx3 := createTxWithOwner(types.TxNameUpdate, "charlie")
 
-	block := &impl.Block{
+	block := &blockchain.Block{
 		Index:        0,
-		Transactions: []*impl.Transaction{&tx1, &tx2, &tx3},
+		Transactions: []*blockchain.Transaction{tx1, tx2, tx3},
 	}
 
-	chain := &impl.Blockchain{Blocks: []*impl.Block{block}}
+	chain := &blockchain.Blockchain{Blocks: []*blockchain.Block{block}}
 	ts.UpdateFromBlockchain(chain)
 
 	require.Equal(t, uint64(0), ts.GetBalance("alice"))
@@ -220,12 +221,12 @@ func Test_Tokens_UpdateFromBlockchain_TransactionFees(t *testing.T) {
 func Test_Tokens_UpdateFromBlockchain_NilTransactions(t *testing.T) {
 	ts := impl.NewTokenState()
 
-	block := &impl.Block{
+	block := &blockchain.Block{
 		Index:        0,
-		Transactions: []*impl.Transaction{nil, nil},
+		Transactions: []*blockchain.Transaction{nil, nil},
 	}
 
-	chain := &impl.Blockchain{Blocks: []*impl.Block{block}}
+	chain := &blockchain.Blockchain{Blocks: []*blockchain.Block{block}}
 	ts.UpdateFromBlockchain(chain)
 
 	require.Equal(t, uint64(0), ts.GetBalance("alice"))
@@ -234,13 +235,13 @@ func Test_Tokens_UpdateFromBlockchain_NilTransactions(t *testing.T) {
 func Test_Tokens_UpdateFromBlockchain_EmptyOwner(t *testing.T) {
 	ts := impl.NewTokenState()
 
-	tx := impl.Transaction(&mockTransaction{txType: impl.TxNameNew, owner: ""})
-	block := &impl.Block{
+	tx := createTxWithOwner(types.TxNameNew, "")
+	block := &blockchain.Block{
 		Index:        0,
-		Transactions: []*impl.Transaction{&tx},
+		Transactions: []*blockchain.Transaction{tx},
 	}
 
-	chain := &impl.Blockchain{Blocks: []*impl.Block{block}}
+	chain := &blockchain.Blockchain{Blocks: []*blockchain.Block{block}}
 	ts.UpdateFromBlockchain(chain)
 
 	require.Equal(t, uint64(0), ts.GetBalance(""))
@@ -249,13 +250,13 @@ func Test_Tokens_UpdateFromBlockchain_EmptyOwner(t *testing.T) {
 func Test_Tokens_UpdateFromBlockchain_InvalidTxType(t *testing.T) {
 	ts := impl.NewTokenState()
 
-	invalidTx := impl.Transaction(&mockTransaction{txType: impl.TxType(999), owner: "alice"})
-	block := &impl.Block{
+	invalidTx := createTxWithOwner(types.TxType(255), "alice")
+	block := &blockchain.Block{
 		Index:        0,
-		Transactions: []*impl.Transaction{&invalidTx},
+		Transactions: []*blockchain.Transaction{invalidTx},
 	}
 
-	chain := &impl.Blockchain{Blocks: []*impl.Block{block}}
+	chain := &blockchain.Blockchain{Blocks: []*blockchain.Block{block}}
 	ts.UpdateFromBlockchain(chain)
 
 	require.Equal(t, uint64(0), ts.GetBalance("alice"))
@@ -269,7 +270,7 @@ func Test_Tokens_UpdateFromBlockchain_ResetsBalances(t *testing.T) {
 	require.Equal(t, uint64(20), ts.GetBalance("alice"))
 	require.Equal(t, uint64(20), ts.GetBalance("bob"))
 
-	chain := &impl.Blockchain{Blocks: []*impl.Block{}}
+	chain := &blockchain.Blockchain{Blocks: []*blockchain.Block{}}
 	ts.UpdateFromBlockchain(chain)
 
 	require.Equal(t, uint64(0), ts.GetBalance("alice"))
@@ -313,7 +314,7 @@ func Test_Tokens_ConcurrentChargeFee(t *testing.T) {
 
 	for i := 0; i < numCharges; i++ {
 		go func() {
-			ts.ChargeFee("alice", impl.TxNameUpdate)
+			ts.ChargeFee("alice", types.TxNameUpdate)
 			done <- true
 		}()
 	}
@@ -332,15 +333,15 @@ func Test_Tokens_ChargeFee_AllTypes(t *testing.T) {
 	ts.ApplyBlockReward("alice")
 	require.Equal(t, uint64(40), ts.GetBalance("alice"))
 
-	success := ts.ChargeFee("alice", impl.TxNameNew)
+	success := ts.ChargeFee("alice", types.TxNameNew)
 	require.True(t, success)
 	require.Equal(t, uint64(38), ts.GetBalance("alice"))
 
-	success = ts.ChargeFee("alice", impl.TxNameFirstUpdate)
+	success = ts.ChargeFee("alice", types.TxNameFirstUpdate)
 	require.True(t, success)
 	require.Equal(t, uint64(36), ts.GetBalance("alice"))
 
-	success = ts.ChargeFee("alice", impl.TxNameUpdate)
+	success = ts.ChargeFee("alice", types.TxNameUpdate)
 	require.True(t, success)
 	require.Equal(t, uint64(35), ts.GetBalance("alice"))
 }
@@ -351,7 +352,7 @@ func Test_Tokens_ChargeFee_InvalidType(t *testing.T) {
 	ts.ApplyBlockReward("alice")
 	require.Equal(t, uint64(20), ts.GetBalance("alice"))
 
-	invalidType := impl.TxType(999)
+	invalidType := types.TxType(255)
 	success := ts.ChargeFee("alice", invalidType)
 	require.True(t, success)
 	require.Equal(t, uint64(20), ts.GetBalance("alice"))
@@ -360,17 +361,17 @@ func Test_Tokens_ChargeFee_InvalidType(t *testing.T) {
 func Test_Tokens_UpdateFromBlockchain_MixedTransactions(t *testing.T) {
 	ts := impl.NewTokenState()
 
-	tx1 := impl.Transaction(&mockTransaction{txType: impl.TxNameNew, owner: "alice"})
-	tx2 := impl.Transaction(&mockTransaction{txType: impl.TxType(999), owner: "bob"})
-	tx3 := impl.Transaction(&mockTransaction{txType: impl.TxNameUpdate, owner: "charlie"})
-	tx4 := impl.Transaction(&mockTransaction{txType: impl.TxNameNew, owner: ""})
+	tx1 := createTxWithOwner(types.TxNameNew, "alice")
+	tx2 := createTxWithOwner(types.TxType(255), "bob")
+	tx3 := createTxWithOwner(types.TxNameUpdate, "charlie")
+	tx4 := createTxWithOwner(types.TxNameNew, "")
 
-	block := &impl.Block{
+	block := &blockchain.Block{
 		Index:        0,
-		Transactions: []*impl.Transaction{&tx1, &tx2, &tx3, &tx4},
+		Transactions: []*blockchain.Transaction{tx1, tx2, tx3, tx4},
 	}
 
-	chain := &impl.Blockchain{Blocks: []*impl.Block{block}}
+	chain := &blockchain.Blockchain{Blocks: []*blockchain.Block{block}}
 	ts.UpdateFromBlockchain(chain)
 
 	require.Equal(t, uint64(0), ts.GetBalance("alice"))
@@ -384,7 +385,7 @@ func Test_Tokens_GetBalance_AfterUpdate(t *testing.T) {
 	ts.ApplyBlockReward("alice")
 	require.Equal(t, uint64(20), ts.GetBalance("alice"))
 
-	chain := &impl.Blockchain{Blocks: []*impl.Block{}}
+	chain := &blockchain.Blockchain{Blocks: []*blockchain.Block{}}
 	ts.UpdateFromBlockchain(chain)
 
 	require.Equal(t, uint64(0), ts.GetBalance("alice"))
@@ -394,14 +395,14 @@ func Test_Tokens_GetBalance_AfterUpdate(t *testing.T) {
 func Test_Tokens_MultipleUpdates(t *testing.T) {
 	ts := impl.NewTokenState()
 
-	chain1 := &impl.Blockchain{Blocks: []*impl.Block{}}
+	chain1 := &blockchain.Blockchain{Blocks: []*blockchain.Block{}}
 	ts.UpdateFromBlockchain(chain1)
 	require.Equal(t, uint64(0), ts.GetBalance("alice"))
 
 	ts.ApplyBlockReward("alice")
 	require.Equal(t, uint64(20), ts.GetBalance("alice"))
 
-	chain2 := &impl.Blockchain{Blocks: []*impl.Block{}}
+	chain2 := &blockchain.Blockchain{Blocks: []*blockchain.Block{}}
 	ts.UpdateFromBlockchain(chain2)
 	require.Equal(t, uint64(0), ts.GetBalance("alice"))
 }

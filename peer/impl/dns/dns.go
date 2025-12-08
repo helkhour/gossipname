@@ -1,6 +1,7 @@
 package dns
 
 import (
+	"encoding/json"
 	"strings"
 	"sync"
 
@@ -11,9 +12,9 @@ import (
 type DomainTxKind int
 
 const (
-	DomainTxNameNew DomainTxKind = iota //0
-	DomainTxNameFirstUpdate //1
-	DomainTxNameUpdate //2
+	DomainTxNameNew         DomainTxKind = iota //0
+	DomainTxNameFirstUpdate                     //1
+	DomainTxNameUpdate                          //2
 )
 
 // abstraction of a tx, cuz its easier to use :D
@@ -24,12 +25,8 @@ type DomainTxView struct {
 	Raw    []byte
 }
 
-// TODO: implement once Transaction.Data format is decided.
-// How it should work:
-// 1. Take a block
-// 2. Inspect its TXs
-// 3. if dns op convert into DomainTxView for processing
-// 4. return slice
+// extractDomainTxsFromBlock scans a block and extracts domain transactions into a
+// higher-level view the DNS state can work with.
 func extractDomainTxsFromBlock(b *blockchain.Block) []DomainTxView {
 	var out []DomainTxView
 
@@ -41,44 +38,100 @@ func extractDomainTxsFromBlock(b *blockchain.Block) []DomainTxView {
 		if tx == nil || len(tx.Data) == 0 {
 			continue
 		}
-		
-		// AI assisted placeholder...
-		// Here you will:
-		//   - look at tx.Data[0] as an opcode (name_new / name_firstupdate / name_update)
-		//   - parse the rest (domain, IP, arbitrary data)
-		// For now, we do nothing so DNS sees no domain transactions.
-		//
-		// Example of what you *might* do later:
-		//   op := tx.Data[0]
-		//   payload := tx.Data[1:]
-		//   switch op {
-		//   case 0x01: // name_new
-		//   case 0x02: // name_firstupdate
-		//   case 0x03: // name_update
-		//   }
 
-		_ = tx // avoid unused warning for now
+		raw := tx.Data
+
+		// Try to parse as JSON-serialized types.Transaction first
+		var txStruct struct {
+			Type       uint8  `json:"Type"`
+			DomainName string `json:"DomainName"`
+			Value      string `json:"Value"`
+			FromOwner  string `json:"FromOwner"`
+		}
+
+		kind := DomainTxKind(0)
+		domain := ""
+		ipv4 := ""
+
+		if err := json.Unmarshal(raw, &txStruct); err == nil {
+			// Successfully parsed as JSON
+			kind = DomainTxKind(txStruct.Type)
+			domain = txStruct.DomainName
+			if kind == DomainTxNameFirstUpdate || kind == DomainTxNameUpdate {
+				ipv4 = txStruct.Value
+			}
+		} else {
+			// Fallback: try old format [type_byte][...]
+			if len(raw) > 0 {
+				kind = DomainTxKind(raw[0])
+				// Old format parsing would go here if needed
+				// For now, we rely on JSON format
+				_ = raw[1:] // payload available for future use
+			}
+		}
+
+		switch kind {
+		case DomainTxNameNew:
+			// name_new only contains a salted hash commitment, no DNS info.
+			// We keep Raw for potential future commitment validation (salt/domain matching).
+			out = append(out, DomainTxView{
+				Kind: kind,
+				Raw:  raw,
+			})
+
+		case DomainTxNameFirstUpdate:
+			if domain != "" {
+				out = append(out, DomainTxView{
+					Kind:   kind,
+					Domain: domain,
+					IPv4:   ipv4,
+					Raw:    raw,
+				})
+			}
+
+		case DomainTxNameUpdate:
+			if domain != "" {
+				out = append(out, DomainTxView{
+					Kind:   kind,
+					Domain: domain,
+					IPv4:   ipv4,
+					Raw:    raw,
+				})
+			}
+
+		default:
+			// Unknown opcode: ignore to be forward-compatible.
+			continue
+		}
 	}
 
 	return out
 }
 
 type DNSRecord struct {
-	Name     string
-	IPv4     string
-	Raw      []byte
-	BlockIdx int
+	Name         string
+	IPv4         string
+	Raw          []byte
+	BlockIdx     int
+	RegisteredAt int
+	ExpiresAt    int
 }
+
+const (
+	ExpirationBlocks = 36000
+)
 
 // mem view of all mappings
 type DNSState struct {
-	mu      sync.RWMutex
-	records map[string]DNSRecord
+	mu            sync.RWMutex
+	records       map[string]DNSRecord
+	currentHeight int
 }
 
 func NewDNSState() *DNSState {
 	return &DNSState{
-		records: make(map[string]DNSRecord),
+		records:       make(map[string]DNSRecord),
+		currentHeight: 0,
 	}
 }
 
@@ -89,6 +142,11 @@ func NewDNSStateFromBlockchain(bc *blockchain.Blockchain) *DNSState {
 	}
 	for _, b := range bc.Blocks {
 		ds.ApplyBlock(b)
+	}
+	if len(bc.Blocks) > 0 {
+		ds.mu.Lock()
+		ds.currentHeight = bc.Blocks[len(bc.Blocks)-1].Index
+		ds.mu.Unlock()
 	}
 	return ds
 }
@@ -103,6 +161,12 @@ func (ds *DNSState) ApplyBlock(b *blockchain.Block) {
 	if b == nil {
 		return
 	}
+
+	ds.mu.Lock()
+	if b.Index > ds.currentHeight {
+		ds.currentHeight = b.Index
+	}
+	ds.mu.Unlock()
 
 	txs := extractDomainTxsFromBlock(b)
 	if len(txs) == 0 {
@@ -119,18 +183,39 @@ func (ds *DNSState) ApplyBlock(b *blockchain.Block) {
 		}
 
 		switch tx.Kind {
-		case DomainTxNameFirstUpdate, DomainTxNameUpdate:
+		case DomainTxNameFirstUpdate:
+			existing, exists := ds.records[name]
+			if exists && !ds.isExpired(existing, b.Index) {
+				continue
+			}
 			rec := DNSRecord{
-				Name:     name,
-				IPv4:     tx.IPv4,
-				Raw:      tx.Raw,
-				BlockIdx: b.Index,
+				Name:         name,
+				IPv4:         tx.IPv4,
+				Raw:          tx.Raw,
+				BlockIdx:     b.Index,
+				RegisteredAt: b.Index,
+				ExpiresAt:    b.Index + ExpirationBlocks,
+			}
+			ds.records[name] = rec
+
+		case DomainTxNameUpdate:
+			existing, exists := ds.records[name]
+			if !exists || ds.isExpired(existing, b.Index) {
+				continue
+			}
+			rec := DNSRecord{
+				Name:         name,
+				IPv4:         tx.IPv4,
+				Raw:          tx.Raw,
+				BlockIdx:     b.Index,
+				RegisteredAt: existing.RegisteredAt,
+				ExpiresAt:    b.Index + ExpirationBlocks,
 			}
 			ds.records[name] = rec
 
 		case DomainTxNameNew:
 			// name_new only contains a salted hash commitment, no DNS info.
-			// The DNS server can’t answer anything useful yet, so we ignore it here.
+			// The DNS server can't answer anything useful yet, so we ignore it here.
 		}
 	}
 }
@@ -139,5 +224,15 @@ func (ds *DNSState) Lookup(domain string) (DNSRecord, bool) {
 	ds.mu.RLock()
 	defer ds.mu.RUnlock()
 	rec, ok := ds.records[normalizeDomain(domain)]
-	return rec, ok
+	if !ok {
+		return rec, false
+	}
+	if ds.isExpired(rec, ds.currentHeight) {
+		return DNSRecord{}, false
+	}
+	return rec, true
+}
+
+func (ds *DNSState) isExpired(rec DNSRecord, currentHeight int) bool {
+	return currentHeight >= rec.ExpiresAt
 }
