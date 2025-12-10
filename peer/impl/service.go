@@ -159,8 +159,14 @@ func (n *node) recvLoop(stop, done chan struct{}) {
 
 // syncBlockchainOnStart requests the blockchain from neighbors if we only have genesis
 func (n *node) syncBlockchainOnStart(stop <-chan struct{}) {
-	// Wait a bit for routing to stabilize
-	time.Sleep(500 * time.Millisecond)
+	// Wait a bit for routing to stabilize and for all nodes to register their callbacks
+	// This prevents "message not registered" errors when messages arrive before callbacks are set up
+	select {
+	case <-time.After(2 * time.Second):
+		// Continue after delay
+	case <-stop:
+		return // Exit early if node is stopping
+	}
 
 	bc := n.GetBlockchain()
 	if bc == nil {
@@ -192,9 +198,10 @@ func (n *node) syncBlockchainOnStart(stop <-chan struct{}) {
 	// Register that we're waiting for this response
 	cs := getChainSyncState(n)
 	cs.mu.Lock()
+	doneCh := make(chan struct{})
 	cs.pendingRequests[reqID] = &chainSyncRequest{
 		originalLength: bc.Length(),
-		done:           make(chan struct{}),
+		done:           doneCh,
 	}
 	cs.mu.Unlock()
 
@@ -209,8 +216,9 @@ func (n *node) syncBlockchainOnStart(stop <-chan struct{}) {
 	}
 
 	// Wait for response with timeout
+	// Use the local doneCh variable to avoid data race when accessing the map
 	select {
-	case <-cs.pendingRequests[reqID].done:
+	case <-doneCh:
 		plog.Info().Msg("blockchain synchronized successfully")
 	case <-time.After(5 * time.Second):
 		plog.Warn().Msg("timeout waiting for chain response")

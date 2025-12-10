@@ -23,6 +23,11 @@ func init() {
 	GlobalRegistry.Add(types.StatusMessage{})
 	GlobalRegistry.Add(types.RumorsMessage{})
 	GlobalRegistry.Add(types.PrivateMessage{})
+	// Blockchain-related message types
+	GlobalRegistry.Add(types.TxMsg{})
+	GlobalRegistry.Add(types.BlockMsg{})
+	GlobalRegistry.Add(types.ChainRequestMsg{})
+	GlobalRegistry.Add(types.ChainResponseMsg{})
 }
 
 type globalRegistry struct {
