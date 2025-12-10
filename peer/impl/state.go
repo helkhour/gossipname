@@ -40,6 +40,7 @@ var (
 	peerMissing   sync.Map // map[*node]*missingState
 	peerNameCoin  sync.Map // map[*node]*NameCoinState
 	peerPendingTx sync.Map // map[*node]*pendingTxState
+	peerChainSync sync.Map // map[*node]*chainSyncState
 )
 
 // ============================================================================
@@ -274,10 +275,78 @@ func updateDomain(n *node, name string, value string, currHeight uint64) {
 	defer ns.mu.Unlock()
 
 	domainEntry := ns.domains[name]
+	if domainEntry == nil {
+		return
+	}
 
 	domainEntry.Value = value
 	domainEntry.ExpireHeight = currHeight + types.ExpirationDelay
+}
 
+// ============================================================================
+// Chain synchronization state
+// ============================================================================
+
+type chainSyncRequest struct {
+	originalLength int
+	done           chan struct{}
+}
+
+type chainSyncState struct {
+	mu             sync.Mutex
+	pendingRequests map[string]*chainSyncRequest
+}
+
+func getChainSyncState(n *node) *chainSyncState {
+	if v, ok := peerChainSync.Load(n); ok {
+		return v.(*chainSyncState)
+	}
+
+	cs := &chainSyncState{
+		pendingRequests: make(map[string]*chainSyncRequest),
+	}
+
+	if v, loaded := peerChainSync.LoadOrStore(n, cs); loaded {
+		return v.(*chainSyncState)
+	}
+	return cs
+}
+
+// applyBlockToNameCoinState applies the transactions from a successfully mined block
+// to the NameCoinState. This is called AFTER the block is added to the blockchain
+// to ensure state consistency.
+func applyBlockToNameCoinState(n *node, blockHeight uint64, acceptedTxs []*types.Transaction) {
+	if len(acceptedTxs) == 0 {
+		return
+	}
+
+	// Apply each transaction to NameCoinState in the same order they were validated
+	for _, tx := range acceptedTxs {
+		if tx == nil {
+			continue
+		}
+
+		switch tx.Type {
+		case types.TxNameNew:
+			if err := setNameNewEntry(n, tx, blockHeight); err != nil {
+				plog.Warn().Err(err).Msg("failed to apply name_new to state after mining")
+			}
+
+		case types.TxNameFirstUpdate:
+			if err := setNameFirstUpdateEntry(n, tx, blockHeight); err != nil {
+				plog.Warn().Err(err).Msg("failed to apply name_firstupdate to state after mining")
+			} else {
+				// remove commitment; reveal done
+				deleteCommitEntry(n, tx.NameHash)
+			}
+
+		case types.TxNameUpdate:
+			updateDomain(n, tx.DomainName, tx.Value, blockHeight)
+
+		default:
+			// Unknown transaction type, skip
+		}
+	}
 }
 
 // ============================================================================

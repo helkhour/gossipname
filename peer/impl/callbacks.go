@@ -20,5 +20,9 @@ func (n *node) registerCallbacks() {
 	n.conf.MessageRegistry.RegisterMessageCallback(types.PaxosAcceptMessage{}, n.execPaxosAcceptMessage)
 	n.conf.MessageRegistry.RegisterMessageCallback(types.TLCMessage{}, n.execTLCMessage)
 	n.conf.MessageRegistry.RegisterMessageCallback(types.TxMsg{}, n.execTxMsg)
+	n.conf.MessageRegistry.RegisterMessageCallback(types.BlockMsg{}, n.execBlockMsg)
+	n.conf.MessageRegistry.RegisterMessageCallback(types.ChainRequestMsg{}, n.execChainRequestMsg)
+	n.conf.MessageRegistry.RegisterMessageCallback(types.ChainResponseMsg{}, n.execChainResponseMsg)
+	n.conf.MessageRegistry.RegisterMessageCallback(types.TxMsg{}, n.execTxMsg)
 
 }

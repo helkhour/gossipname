@@ -1,8 +1,13 @@
 package impl
 
 import (
+	"encoding/binary"
+	"encoding/json"
 	"math"
 	"sync"
+
+	"go.dedis.ch/cs438/peer/impl/blockchain"
+	"go.dedis.ch/cs438/types"
 )
 
 type TokenState struct {
@@ -26,34 +31,65 @@ func NewTokenState() *TokenState {
 	}
 }
 
-// PLACEHOLDER TYPES (REMOVE WHEN MERGED)
-type TxType int
+// extractTxType extracts the transaction type from blockchain.Transaction.Data
+// Assumes Data contains JSON-serialized types.Transaction
+func extractTxType(tx *blockchain.Transaction) types.TxType {
+	if tx == nil || len(tx.Data) == 0 {
+		return types.TxType(255) // invalid (max uint8)
+	}
 
-const (
-	TxNameNew TxType = iota
-	TxNameFirstUpdate
-	TxNameUpdate
-)
-
-type Transaction interface {
-	GetType() TxType
-	GetOwner() string
+	var txStruct types.Transaction
+	if err := json.Unmarshal(tx.Data, &txStruct); err != nil {
+		// Fallback: try old format [type_byte][...]
+		if len(tx.Data) > 0 {
+			return types.TxType(tx.Data[0])
+		}
+		return types.TxType(255) // invalid (max uint8)
+	}
+	return txStruct.Type
 }
 
-type Block struct {
-	Index        int
-	Timestamp    int64
-	PrevHash     []byte
-	Hash         []byte
-	Nonce        uint64
-	Transactions []*Transaction
+// extractTxOwner extracts the owner address from blockchain.Transaction.Data
+// Assumes Data contains JSON-serialized types.Transaction
+func extractTxOwner(tx *blockchain.Transaction) string {
+	if tx == nil || len(tx.Data) == 0 {
+		return ""
+	}
+
+	var txStruct types.Transaction
+	if err := json.Unmarshal(tx.Data, &txStruct); err != nil {
+		// Fallback: try old format [type_byte][owner_varstring][...]
+		if len(tx.Data) < 3 {
+			return ""
+		}
+		payload := tx.Data[1:] // Skip type byte
+		off := 0
+		owner, ok := readVarStringForTokens(payload, &off)
+		if !ok {
+			return ""
+		}
+		return owner
+	}
+	return txStruct.FromOwner
 }
 
-type Blockchain struct {
-	Blocks []*Block
+// readVarStringForTokens reads a uint16 BE length + that many bytes
+func readVarStringForTokens(data []byte, off *int) (string, bool) {
+	if *off+2 > len(data) {
+		return "", false
+	}
+	l := int(binary.BigEndian.Uint16(data[*off : *off+2]))
+	*off += 2
+	if *off+l > len(data) {
+		return "", false
+	}
+	s := string(data[*off : *off+l])
+	*off += l
+	return s, true
 }
 
-func (b *Block) GetMiner() string {
+func getBlockMiner(block *blockchain.Block) string {
+	// TODO: Implement when miner extraction is available
 	return ""
 }
 
@@ -82,13 +118,13 @@ func (ts *TokenState) debitLocked(addr string, amount uint64) bool {
 	return true
 }
 
-func (ts *TokenState) getFee(txType TxType) uint64 {
+func (ts *TokenState) getFee(txType types.TxType) uint64 {
 	switch txType {
-	case TxNameNew:
+	case types.TxNameNew:
 		return ts.FeeNameNew
-	case TxNameFirstUpdate:
+	case types.TxNameFirstUpdate:
 		return ts.FeeFirstUpdate
-	case TxNameUpdate:
+	case types.TxNameUpdate:
 		return ts.FeeUpdate
 	default:
 		return 0
@@ -112,7 +148,7 @@ func (ts *TokenState) ApplyBlockReward(miner string) {
 	ts.creditLocked(miner, ts.RewardPerBlock)
 }
 
-func (ts *TokenState) ChargeFee(owner string, ty TxType) bool {
+func (ts *TokenState) ChargeFee(owner string, ty types.TxType) bool {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 
@@ -120,17 +156,33 @@ func (ts *TokenState) ChargeFee(owner string, ty TxType) bool {
 	return ts.debitLocked(owner, fee)
 }
 
+func (ts *TokenState) ChargeFeeFromTx(tx *blockchain.Transaction) bool {
+	if tx == nil {
+		return false
+	}
+	owner := extractTxOwner(tx)
+	if owner == "" {
+		return false
+	}
+	txType := extractTxType(tx)
+	return ts.ChargeFee(owner, txType)
+}
+
 // UpdateFromBlockchain reconstructs balances from genesis → tip.
 // This ALSO credits the miner with all transaction fees.
-func (ts *TokenState) UpdateFromBlockchain(chain *Blockchain) {
+// Transactions must include owner information in the data (JSON-serialized types.Transaction).
+// Note: getBlockMiner() is a placeholder and returns empty string.
+func (ts *TokenState) UpdateFromBlockchain(chain *blockchain.Blockchain) {
 	ts.mu.Lock()
 	ts.balances = make(map[string]uint64)
 	ts.mu.Unlock()
 
 	for _, block := range chain.Blocks {
+		if block == nil {
+			continue
+		}
 
-		miner := block.GetMiner()
-
+		miner := getBlockMiner(block)
 		var minerFees uint64
 
 		for _, tx := range block.Transactions {
@@ -138,9 +190,10 @@ func (ts *TokenState) UpdateFromBlockchain(chain *Blockchain) {
 				continue
 			}
 
-			txType := (*tx).GetType()
-			owner := (*tx).GetOwner()
+			txType := extractTxType(tx)
+			owner := extractTxOwner(tx)
 
+			// Skip transactions without owner info
 			if owner == "" {
 				continue
 			}

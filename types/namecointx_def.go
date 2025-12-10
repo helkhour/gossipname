@@ -20,6 +20,41 @@ type TxMsg struct {
 	Tx Transaction
 }
 
+// BlockMsg is used to share blocks between nodes for longest chain consensus
+type BlockMsg struct {
+	Block BlockData
+}
+
+// ChainRequestMsg is used by new peers to request the blockchain from existing peers
+type ChainRequestMsg struct {
+	// RequestID is a unique identifier for this request
+	RequestID string
+}
+
+// ChainResponseMsg is used to respond to chain requests with the full blockchain
+type ChainResponseMsg struct {
+	// RequestID matches the request
+	RequestID string
+	// Blocks contains the full blockchain from genesis to tip
+	Blocks []BlockData
+}
+
+// BlockData represents a blockchain block for sharing between nodes
+type BlockData struct {
+	Index        int
+	Timestamp    int64
+	PrevHash     []byte
+	Hash         []byte
+	Nonce        uint64
+	Transactions []BlockTransaction
+}
+
+// BlockTransaction represents a transaction in a shared block
+type BlockTransaction struct {
+	ID   []byte
+	Data []byte
+}
+
 // Transaction implements NameCoinTX
 type Transaction struct {
 

@@ -133,3 +133,60 @@ func ComputeTxNameHash(domain string, salt []byte) []byte {
 
 	return h.Sum(nil)
 }
+
+// BlockMsg Message interface implementation
+func (msg BlockMsg) NewEmpty() Message {
+	return &BlockMsg{}
+}
+
+func (msg BlockMsg) Name() string {
+	return "blockmsg"
+}
+
+func (msg BlockMsg) String() string {
+	hashStr := "nil"
+	if len(msg.Block.Hash) >= 4 {
+		hashStr = fmt.Sprintf("%x", msg.Block.Hash[:4])
+	} else if len(msg.Block.Hash) > 0 {
+		hashStr = fmt.Sprintf("%x", msg.Block.Hash)
+	}
+	return fmt.Sprintf("{blockmsg index=%d hash=%s}", msg.Block.Index, hashStr)
+}
+
+func (msg BlockMsg) HTML() string {
+	return ""
+}
+
+// ChainRequestMsg Message interface implementation
+func (msg ChainRequestMsg) NewEmpty() Message {
+	return &ChainRequestMsg{}
+}
+
+func (msg ChainRequestMsg) Name() string {
+	return "chainrequestmsg"
+}
+
+func (msg ChainRequestMsg) String() string {
+	return fmt.Sprintf("{chainrequestmsg id=%s}", msg.RequestID)
+}
+
+func (msg ChainRequestMsg) HTML() string {
+	return ""
+}
+
+// ChainResponseMsg Message interface implementation
+func (msg ChainResponseMsg) NewEmpty() Message {
+	return &ChainResponseMsg{}
+}
+
+func (msg ChainResponseMsg) Name() string {
+	return "chainresponsemsg"
+}
+
+func (msg ChainResponseMsg) String() string {
+	return fmt.Sprintf("{chainresponsemsg id=%s blocks=%d}", msg.RequestID, len(msg.Blocks))
+}
+
+func (msg ChainResponseMsg) HTML() string {
+	return ""
+}

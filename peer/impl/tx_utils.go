@@ -2,9 +2,9 @@ package impl
 
 import (
 	"encoding/hex"
-	"time"
+	"encoding/json"
 	"fmt"
-	"bytes"
+	"time"
 
 	"go.dedis.ch/cs438/types"
 	"go.dedis.ch/cs438/peer/impl/blockchain"
@@ -26,30 +26,21 @@ func (n *node) miningLoop(stop <-chan struct{}, interval time.Duration) {
 }
 
 // encode a Namecoin-style transaction into a PoW blockchain.Transaction
+// Uses JSON encoding to match what dns.go expects when parsing blocks
 func encodeNamecoinTxToBlockTx(tx *types.Transaction) *blockchain.Transaction {
-    var op byte
-    switch tx.Type {
-    case types.TxNameNew:
-        op = 0 // DomainTxNameNew
-    case types.TxNameFirstUpdate:
-        op = 1 // DomainTxNameFirstUpdate
-    case types.TxNameUpdate:
-        op = 2 // DomainTxNameUpdate
-    default:
-        return nil
-    }
+	if tx == nil {
+		return nil
+	}
 
-    buf := &bytes.Buffer{}
-    buf.WriteByte(op)
+	// Encode as JSON to match the format expected by dns.go's extractDomainTxsFromBlock
+	// This ensures consistency between transaction creation and parsing
+	data, err := json.Marshal(tx)
+	if err != nil {
+		plog.Warn().Err(err).Msg("failed to marshal transaction to JSON")
+		return nil
+	}
 
-    // name_firstupdate / name_update carry domain + value (used as IPv4 in DNS)
-    if tx.Type == types.TxNameFirstUpdate || tx.Type == types.TxNameUpdate {
-        buf.WriteString(tx.DomainName)
-        buf.WriteByte(0) // separator
-        buf.WriteString(tx.Value)
-    }
-
-    return blockchain.NewTransaction(buf.Bytes())
+	return blockchain.NewTransaction(data)
 }
 
 // Validate the transaction regarding the state of the blockchain
@@ -102,10 +93,13 @@ func (n *node) validateStateNameFirstUpdateTx(tx *types.Transaction, height uint
 	d, ok := ns.domains[tx.DomainName]
 
 	if ok {
+		// Domain exists - check if it's expired
+		if isDomainExpired(d, height) {
+			// Domain is expired, allow re-registration
+			return nil
+		}
+		// Domain exists and is not expired - cannot register
 		return xerrors.Errorf("domain %s already in use", tx.DomainName)
-	}
-	if ok && isDomainExpired(d, height) {
-		return xerrors.Errorf("domain expired")
 	}
 
 	return nil

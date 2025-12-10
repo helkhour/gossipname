@@ -1,16 +1,53 @@
 package dns
 
 import (
+	"encoding/json"
 	"net"
 	"testing"
 
 	"github.com/miekg/dns"
+	"github.com/stretchr/testify/require"
 	"go.dedis.ch/cs438/peer/impl/blockchain"
+	"go.dedis.ch/cs438/types"
 )
 
 // -----------------------------------------------------------------------------
 // Helpers
 // -----------------------------------------------------------------------------
+
+// createFirstUpdateTx creates a blockchain.Transaction for name_firstupdate
+func createFirstUpdateTx(domain, ipv4, owner string) *blockchain.Transaction {
+	txStruct := types.Transaction{
+		Type:       types.TxNameFirstUpdate,
+		DomainName: domain,
+		Value:      ipv4,
+		FromOwner:  owner,
+		Fee:        0,
+	}
+	data, _ := json.Marshal(txStruct)
+	return blockchain.NewTransaction(data)
+}
+
+// createUpdateTx creates a blockchain.Transaction for name_update
+func createUpdateTx(domain, ipv4, owner string) *blockchain.Transaction {
+	txStruct := types.Transaction{
+		Type:       types.TxNameUpdate,
+		DomainName: domain,
+		Value:      ipv4,
+		FromOwner:  owner,
+		Fee:        0,
+	}
+	data, _ := json.Marshal(txStruct)
+	return blockchain.NewTransaction(data)
+}
+
+// createBlock creates a blockchain.Block with the given index and transactions
+func createBlock(index int, txs []*blockchain.Transaction) *blockchain.Block {
+	return &blockchain.Block{
+		Index:        index,
+		Transactions: txs,
+	}
+}
 
 // testResponseWriter is a minimal dns.ResponseWriter implementation
 // used to capture responses from handleDNS in tests.
@@ -118,12 +155,17 @@ func TestDNSStateApplyBlock_NoDomainTxsYet(t *testing.T) {
 func TestDNSStateLookup_Normalization(t *testing.T) {
 	ds := NewDNSState()
 
+	ds.mu.Lock()
 	ds.records["example.com"] = DNSRecord{
-		Name:     "example.com",
-		IPv4:     "1.2.3.4",
-		Raw:      []byte("raw"),
-		BlockIdx: 42,
+		Name:         "example.com",
+		IPv4:         "1.2.3.4",
+		Raw:          []byte("raw"),
+		BlockIdx:     42,
+		RegisteredAt: 42,
+		ExpiresAt:    42 + ExpirationBlocks,
 	}
+	ds.currentHeight = 100 // Set height so domain is not expired
+	ds.mu.Unlock()
 
 	// Various spellings should still hit the same record
 	names := []string{
@@ -154,10 +196,15 @@ func TestDNSStateLookup_Normalization(t *testing.T) {
 
 func TestDNSServerAnswerARecord_Found(t *testing.T) {
 	ds := NewDNSState()
+	ds.mu.Lock()
 	ds.records["example.com"] = DNSRecord{
-		Name: "example.com",
-		IPv4: "1.2.3.4",
+		Name:         "example.com",
+		IPv4:         "1.2.3.4",
+		RegisteredAt: 100,
+		ExpiresAt:    100 + ExpirationBlocks,
 	}
+	ds.currentHeight = 100 // Set height so domain is not expired
+	ds.mu.Unlock()
 
 	srv := &DNSServer{
 		State: ds,
@@ -230,10 +277,15 @@ func TestDNSServerAnswerARecord_InvalidIP(t *testing.T) {
 
 func TestDNSServerHandleDNS_AQuery(t *testing.T) {
 	ds := NewDNSState()
+	ds.mu.Lock()
 	ds.records["example.com"] = DNSRecord{
-		Name: "example.com",
-		IPv4: "1.2.3.4",
+		Name:         "example.com",
+		IPv4:         "1.2.3.4",
+		RegisteredAt: 100,
+		ExpiresAt:    100 + ExpirationBlocks,
 	}
+	ds.currentHeight = 100 // Set height so domain is not expired
+	ds.mu.Unlock()
 
 	srv := &DNSServer{
 		State: ds,
@@ -282,4 +334,392 @@ func TestDNSServerHandleDNS_EmptyQuestions(t *testing.T) {
 	if len(w.msg.Answer) != 0 {
 		t.Fatalf("expected 0 answers for empty question list, got %d", len(w.msg.Answer))
 	}
+}
+
+// -----------------------------------------------------------------------------
+// Domain Expiration Tests
+// -----------------------------------------------------------------------------
+
+func TestDNSStateExpiration_NotExpired(t *testing.T) {
+	ds := NewDNSState()
+
+	// Register domain at block 100
+	tx := createFirstUpdateTx("example.com", "1.2.3.4", "owner1")
+	block := createBlock(100, []*blockchain.Transaction{tx})
+	ds.ApplyBlock(block)
+
+	// Check at block 100 (just registered)
+	rec, ok := ds.Lookup("example.com")
+	require.True(t, ok, "domain should be found immediately after registration")
+	require.Equal(t, "1.2.3.4", rec.IPv4)
+	require.Equal(t, 100, rec.RegisteredAt)
+	require.Equal(t, 100+ExpirationBlocks, rec.ExpiresAt)
+
+	// Check at block 10000 (well before expiration)
+	ds.mu.Lock()
+	ds.currentHeight = 10000
+	ds.mu.Unlock()
+
+	rec, ok = ds.Lookup("example.com")
+	require.True(t, ok, "domain should not be expired at block 10000")
+	require.Equal(t, "1.2.3.4", rec.IPv4)
+}
+
+func TestDNSStateExpiration_Expired(t *testing.T) {
+	ds := NewDNSState()
+
+	// Register domain at block 100
+	tx := createFirstUpdateTx("example.com", "1.2.3.4", "owner1")
+	block := createBlock(100, []*blockchain.Transaction{tx})
+	ds.ApplyBlock(block)
+
+	// Move to block after expiration (100 + 36000 = 36100)
+	ds.mu.Lock()
+	ds.currentHeight = 36100
+	ds.mu.Unlock()
+
+	// Domain should be expired
+	_, ok := ds.Lookup("example.com")
+	require.False(t, ok, "domain should be expired at block 36100")
+}
+
+func TestDNSStateExpiration_ExactExpiration(t *testing.T) {
+	ds := NewDNSState()
+
+	// Register domain at block 100
+	tx := createFirstUpdateTx("example.com", "1.2.3.4", "owner1")
+	block := createBlock(100, []*blockchain.Transaction{tx})
+	ds.ApplyBlock(block)
+
+	// Check at exact expiration boundary (100 + 36000 = 36100)
+	ds.mu.Lock()
+	ds.currentHeight = 36100
+	ds.mu.Unlock()
+
+	// Domain should be expired (currentHeight >= ExpiresAt)
+	_, ok := ds.Lookup("example.com")
+	require.False(t, ok, "domain should be expired at exact expiration block")
+}
+
+func TestDNSStateRenewal_BeforeExpiration(t *testing.T) {
+	ds := NewDNSState()
+
+	// Register domain at block 100
+	tx1 := createFirstUpdateTx("example.com", "1.2.3.4", "owner1")
+	block1 := createBlock(100, []*blockchain.Transaction{tx1})
+	ds.ApplyBlock(block1)
+
+	// Renew at block 20000 (before expiration)
+	tx2 := createUpdateTx("example.com", "5.6.7.8", "owner1")
+	block2 := createBlock(20000, []*blockchain.Transaction{tx2})
+	ds.ApplyBlock(block2)
+
+	// Check that RegisteredAt is preserved but ExpiresAt is extended
+	rec, ok := ds.Lookup("example.com")
+	require.True(t, ok)
+	require.Equal(t, "5.6.7.8", rec.IPv4, "IPv4 should be updated")
+	require.Equal(t, 100, rec.RegisteredAt, "RegisteredAt should be preserved")
+	require.Equal(t, 20000+ExpirationBlocks, rec.ExpiresAt, "ExpiresAt should be extended")
+
+	// Check at block 50000 (still before new expiration)
+	ds.mu.Lock()
+	ds.currentHeight = 50000
+	ds.mu.Unlock()
+
+	rec, ok = ds.Lookup("example.com")
+	require.True(t, ok, "domain should still be valid after renewal")
+	require.Equal(t, "5.6.7.8", rec.IPv4)
+}
+
+func TestDNSStateRenewal_AfterExpiration(t *testing.T) {
+	ds := NewDNSState()
+
+	// Register domain at block 100
+	tx1 := createFirstUpdateTx("example.com", "1.2.3.4", "owner1")
+	block1 := createBlock(100, []*blockchain.Transaction{tx1})
+	ds.ApplyBlock(block1)
+
+	// Move past expiration
+	ds.mu.Lock()
+	ds.currentHeight = 50000
+	ds.mu.Unlock()
+
+	// Try to renew after expiration (should fail - domain doesn't exist anymore)
+	tx2 := createUpdateTx("example.com", "5.6.7.8", "owner1")
+	block2 := createBlock(50000, []*blockchain.Transaction{tx2})
+	ds.ApplyBlock(block2)
+
+	// Domain should still not be found (renewal failed)
+	_, ok := ds.Lookup("example.com")
+	require.False(t, ok, "renewal after expiration should fail")
+}
+
+func TestDNSStateReRegistration_AfterExpiration(t *testing.T) {
+	ds := NewDNSState()
+
+	// Register domain at block 100
+	tx1 := createFirstUpdateTx("example.com", "1.2.3.4", "owner1")
+	block1 := createBlock(100, []*blockchain.Transaction{tx1})
+	ds.ApplyBlock(block1)
+
+	// Move past expiration
+	ds.mu.Lock()
+	ds.currentHeight = 50000
+	ds.mu.Unlock()
+
+	// Re-register the expired domain (should succeed)
+	tx2 := createFirstUpdateTx("example.com", "9.10.11.12", "owner2")
+	block2 := createBlock(50000, []*blockchain.Transaction{tx2})
+	ds.ApplyBlock(block2)
+
+	// Domain should be found with new registration
+	rec, ok := ds.Lookup("example.com")
+	require.True(t, ok, "re-registration should succeed")
+	require.Equal(t, "9.10.11.12", rec.IPv4)
+	require.Equal(t, 50000, rec.RegisteredAt, "RegisteredAt should be reset")
+	require.Equal(t, 50000+ExpirationBlocks, rec.ExpiresAt, "ExpiresAt should be reset")
+}
+
+func TestDNSStateReRegistration_BeforeExpiration(t *testing.T) {
+	ds := NewDNSState()
+
+	// Register domain at block 100
+	tx1 := createFirstUpdateTx("example.com", "1.2.3.4", "owner1")
+	block1 := createBlock(100, []*blockchain.Transaction{tx1})
+	ds.ApplyBlock(block1)
+
+	// Try to re-register before expiration (should fail - domain already exists)
+	tx2 := createFirstUpdateTx("example.com", "9.10.11.12", "owner2")
+	block2 := createBlock(20000, []*blockchain.Transaction{tx2})
+	ds.ApplyBlock(block2)
+
+	// Original registration should still be there
+	rec, ok := ds.Lookup("example.com")
+	require.True(t, ok)
+	require.Equal(t, "1.2.3.4", rec.IPv4, "original IP should be preserved")
+	require.Equal(t, 100, rec.RegisteredAt, "original RegisteredAt should be preserved")
+	require.Equal(t, 100+ExpirationBlocks, rec.ExpiresAt, "original ExpiresAt should be preserved")
+}
+
+func TestDNSStateRenewal_MultipleRenewals(t *testing.T) {
+	ds := NewDNSState()
+
+	// Register domain at block 100
+	tx1 := createFirstUpdateTx("example.com", "1.2.3.4", "owner1")
+	block1 := createBlock(100, []*blockchain.Transaction{tx1})
+	ds.ApplyBlock(block1)
+
+	// First renewal at block 10000
+	tx2 := createUpdateTx("example.com", "5.6.7.8", "owner1")
+	block2 := createBlock(10000, []*blockchain.Transaction{tx2})
+	ds.ApplyBlock(block2)
+
+	// Second renewal at block 20000
+	tx3 := createUpdateTx("example.com", "9.10.11.12", "owner1")
+	block3 := createBlock(20000, []*blockchain.Transaction{tx3})
+	ds.ApplyBlock(block3)
+
+	// Check final state
+	rec, ok := ds.Lookup("example.com")
+	require.True(t, ok)
+	require.Equal(t, "9.10.11.12", rec.IPv4, "IPv4 should be from last renewal")
+	require.Equal(t, 100, rec.RegisteredAt, "RegisteredAt should be from original registration")
+	require.Equal(t, 20000+ExpirationBlocks, rec.ExpiresAt, "ExpiresAt should be from last renewal")
+
+	// Check at block 40000 (before expiration)
+	ds.mu.Lock()
+	ds.currentHeight = 40000
+	ds.mu.Unlock()
+
+	rec, ok = ds.Lookup("example.com")
+	require.True(t, ok, "domain should still be valid")
+}
+
+func TestDNSStateExpiration_MultipleDomains(t *testing.T) {
+	ds := NewDNSState()
+
+	// Register domain1 at block 100
+	tx1 := createFirstUpdateTx("domain1.com", "1.2.3.4", "owner1")
+	block1 := createBlock(100, []*blockchain.Transaction{tx1})
+	ds.ApplyBlock(block1)
+
+	// Register domain2 at block 200
+	tx2 := createFirstUpdateTx("domain2.com", "5.6.7.8", "owner2")
+	block2 := createBlock(200, []*blockchain.Transaction{tx2})
+	ds.ApplyBlock(block2)
+
+	// Move to block where domain1 expires but domain2 doesn't
+	ds.mu.Lock()
+	ds.currentHeight = 36200 // domain1 expires at 36100, domain2 expires at 36200
+	ds.mu.Unlock()
+
+	// domain1 should be expired
+	_, ok := ds.Lookup("domain1.com")
+	require.False(t, ok, "domain1 should be expired")
+
+	// domain2 should still be valid (exactly at expiration boundary, so expired)
+	_, ok = ds.Lookup("domain2.com")
+	require.False(t, ok, "domain2 should be expired at exact boundary")
+
+	// Move to block 36100 (domain1 expired, domain2 not expired)
+	ds.mu.Lock()
+	ds.currentHeight = 36100
+	ds.mu.Unlock()
+
+	_, ok = ds.Lookup("domain1.com")
+	require.False(t, ok, "domain1 should be expired")
+
+	rec, ok := ds.Lookup("domain2.com")
+	require.True(t, ok, "domain2 should not be expired yet")
+	require.Equal(t, "5.6.7.8", rec.IPv4)
+}
+
+func TestDNSStateExpiration_CurrentHeightTracking(t *testing.T) {
+	ds := NewDNSState()
+
+	// Apply blocks out of order (should still track max height)
+	block1 := createBlock(100, []*blockchain.Transaction{})
+	block2 := createBlock(200, []*blockchain.Transaction{})
+	block3 := createBlock(150, []*blockchain.Transaction{})
+
+	ds.ApplyBlock(block1)
+	ds.ApplyBlock(block2)
+	ds.ApplyBlock(block3)
+
+	ds.mu.RLock()
+	height := ds.currentHeight
+	ds.mu.RUnlock()
+
+	require.Equal(t, 200, height, "currentHeight should be max of all applied blocks")
+}
+
+func TestDNSStateExpiration_ApplyBlockWithExpiredDomain(t *testing.T) {
+	ds := NewDNSState()
+
+	// Register domain at block 100
+	tx1 := createFirstUpdateTx("example.com", "1.2.3.4", "owner1")
+	block1 := createBlock(100, []*blockchain.Transaction{tx1})
+	ds.ApplyBlock(block1)
+
+	// Move past expiration
+	ds.mu.Lock()
+	ds.currentHeight = 50000
+	ds.mu.Unlock()
+
+	// Apply a block that doesn't touch the expired domain
+	block2 := createBlock(50000, []*blockchain.Transaction{})
+	ds.ApplyBlock(block2)
+
+	// Domain should still be expired
+	_, ok := ds.Lookup("example.com")
+	require.False(t, ok, "expired domain should remain expired")
+}
+
+func TestDNSStateExpiration_NewRegistrationAfterExpiration(t *testing.T) {
+	ds := NewDNSState()
+
+	// Register domain1 at block 100
+	tx1 := createFirstUpdateTx("domain1.com", "1.2.3.4", "owner1")
+	block1 := createBlock(100, []*blockchain.Transaction{tx1})
+	ds.ApplyBlock(block1)
+
+	// Move past expiration
+	ds.mu.Lock()
+	ds.currentHeight = 50000
+	ds.mu.Unlock()
+
+	// Register new domain2 (should work fine)
+	tx2 := createFirstUpdateTx("domain2.com", "5.6.7.8", "owner2")
+	block2 := createBlock(50000, []*blockchain.Transaction{tx2})
+	ds.ApplyBlock(block2)
+
+	// domain1 should be expired
+	_, ok := ds.Lookup("domain1.com")
+	require.False(t, ok, "domain1 should be expired")
+
+	// domain2 should be valid
+	rec, ok := ds.Lookup("domain2.com")
+	require.True(t, ok, "domain2 should be valid")
+	require.Equal(t, "5.6.7.8", rec.IPv4)
+	require.Equal(t, 50000, rec.RegisteredAt)
+	require.Equal(t, 50000+ExpirationBlocks, rec.ExpiresAt)
+}
+
+func TestDNSStateExpiration_DNSServerWithExpiredDomain(t *testing.T) {
+	ds := NewDNSState()
+
+	// Register domain at block 100
+	tx := createFirstUpdateTx("example.com", "1.2.3.4", "owner1")
+	block := createBlock(100, []*blockchain.Transaction{tx})
+	ds.ApplyBlock(block)
+
+	// Move past expiration
+	ds.mu.Lock()
+	ds.currentHeight = 50000
+	ds.mu.Unlock()
+
+	srv := &DNSServer{
+		State: ds,
+	}
+
+	// Query expired domain
+	req := new(dns.Msg)
+	req.SetQuestion("example.com.", dns.TypeA)
+
+	w := &testResponseWriter{}
+	srv.handleDNS(w, req)
+
+	require.NotNil(t, w.msg, "DNS server should respond")
+	require.Equal(t, 0, len(w.msg.Answer), "expired domain should return no answer")
+}
+
+func TestDNSStateExpiration_NewDNSStateFromBlockchain(t *testing.T) {
+	bc := &blockchain.Blockchain{}
+
+	// Register domain at block 100
+	tx1 := createFirstUpdateTx("example.com", "1.2.3.4", "owner1")
+	block1 := createBlock(100, []*blockchain.Transaction{tx1})
+	bc.Blocks = append(bc.Blocks, block1)
+
+	// Renew at block 20000
+	tx2 := createUpdateTx("example.com", "5.6.7.8", "owner1")
+	block2 := createBlock(20000, []*blockchain.Transaction{tx2})
+	bc.Blocks = append(bc.Blocks, block2)
+
+	// Create DNS state from blockchain
+	ds := NewDNSStateFromBlockchain(bc)
+
+	// Check that currentHeight is set correctly
+	ds.mu.RLock()
+	height := ds.currentHeight
+	ds.mu.RUnlock()
+
+	require.Equal(t, 20000, height, "currentHeight should be set to last block index")
+
+	// Check domain state
+	rec, ok := ds.Lookup("example.com")
+	require.True(t, ok)
+	require.Equal(t, "5.6.7.8", rec.IPv4)
+	require.Equal(t, 100, rec.RegisteredAt)
+	require.Equal(t, 20000+ExpirationBlocks, rec.ExpiresAt)
+}
+
+func TestDNSStateExpiration_ExpiredDomainInBlockchain(t *testing.T) {
+	bc := &blockchain.Blockchain{}
+
+	// Register domain at block 100
+	tx1 := createFirstUpdateTx("example.com", "1.2.3.4", "owner1")
+	block1 := createBlock(100, []*blockchain.Transaction{tx1})
+	bc.Blocks = append(bc.Blocks, block1)
+
+	// Add a block at height 50000 (past expiration)
+	block2 := createBlock(50000, []*blockchain.Transaction{})
+	bc.Blocks = append(bc.Blocks, block2)
+
+	// Create DNS state from blockchain
+	ds := NewDNSStateFromBlockchain(bc)
+
+	// Domain should be expired
+	_, ok := ds.Lookup("example.com")
+	require.False(t, ok, "domain should be expired when loaded from blockchain")
 }
