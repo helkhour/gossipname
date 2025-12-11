@@ -2,8 +2,11 @@ package impl
 
 import (
 	"errors"
+	"fmt"
 	"go.dedis.ch/cs438/transport"
+	"go.dedis.ch/cs438/types"
 	"golang.org/x/xerrors"
+	"time"
 )
 
 // Start implements peer.Service
@@ -43,6 +46,12 @@ func (n *node) Start() error {
 		go n.heartbeatLoop(stop, n.conf.HeartbeatInterval)
 	}
 	n.StartDNS(":5353")
+
+	go n.miningLoop(stop, 5*time.Second)
+
+	// Request blockchain from neighbors if we only have genesis block
+	go n.syncBlockchainOnStart(stop)
+
 	return nil
 }
 
@@ -146,4 +155,99 @@ func (n *node) recvLoop(stop, done chan struct{}) {
 			_ = n.conf.Socket.Send(next, pkt, sendTimeout)
 		}
 	}
+}
+
+// syncBlockchainOnStart requests the blockchain from neighbors if we only have genesis
+func (n *node) syncBlockchainOnStart(stop <-chan struct{}) {
+	// Wait a bit for routing to stabilize and for all nodes to register their callbacks
+	// This prevents "message not registered" errors when messages arrive before callbacks are set up
+	select {
+	case <-time.After(2 * time.Second):
+		// Continue after delay
+	case <-stop:
+		return // Exit early if node is stopping
+	}
+
+	bc := n.GetBlockchain()
+	if bc == nil {
+		return
+	}
+
+	// Only sync if we only have genesis block
+	if bc.Length() > 1 {
+		return // Already have blocks beyond genesis
+	}
+
+	// Get neighbors
+	neighbors := n.getNeighbors()
+	if len(neighbors) == 0 {
+		plog.Debug().Msg("no neighbors to sync blockchain from")
+		return
+	}
+
+	// Request chain from a random neighbor
+	reqID := fmt.Sprintf("chain-req-%d", time.Now().UnixNano())
+	request := &types.ChainRequestMsg{RequestID: reqID}
+
+	msg, err := n.conf.MessageRegistry.MarshalMessage(request)
+	if err != nil {
+		plog.Warn().Err(err).Msg("failed to marshal chain request")
+		return
+	}
+
+	// Register that we're waiting for this response
+	cs := getChainSyncState(n)
+	cs.mu.Lock()
+	doneCh := make(chan struct{})
+	cs.pendingRequests[reqID] = &chainSyncRequest{
+		originalLength: bc.Length(),
+		done:           doneCh,
+	}
+	cs.mu.Unlock()
+
+	// Send request to first neighbor
+	err = n.Unicast(neighbors[0], msg)
+	if err != nil {
+		plog.Warn().Err(err).Msg("failed to send chain request")
+		cs.mu.Lock()
+		delete(cs.pendingRequests, reqID)
+		cs.mu.Unlock()
+		return
+	}
+
+	// Wait for response with timeout
+	// Use the local doneCh variable to avoid data race when accessing the map
+	select {
+	case <-doneCh:
+		plog.Info().Msg("blockchain synchronized successfully")
+	case <-time.After(5 * time.Second):
+		plog.Warn().Msg("timeout waiting for chain response")
+		cs.mu.Lock()
+		delete(cs.pendingRequests, reqID)
+		cs.mu.Unlock()
+	case <-stop:
+		return
+	}
+}
+
+// getNeighbors returns a list of neighbor addresses
+func (n *node) getNeighbors() []string {
+	rs := getRouteState(n)
+	rs.mu.RLock()
+	defer rs.mu.RUnlock()
+
+	my := ""
+	if n.conf.Socket != nil {
+		my = n.conf.Socket.GetAddress()
+	}
+
+	var neighbors []string
+	for origin, nextHop := range rs.rt {
+		// Direct neighbor if nextHop == origin and it's not ourselves
+		if origin == nextHop && origin != my && origin != "" {
+			neighbors = append(neighbors, origin)
+		}
+	}
+
+	return neighbors
 }

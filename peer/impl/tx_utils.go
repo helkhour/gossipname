@@ -2,11 +2,46 @@ package impl
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"time"
 
 	"go.dedis.ch/cs438/types"
+	"go.dedis.ch/cs438/peer/impl/blockchain"
 	"golang.org/x/xerrors"
 )
+
+func (n *node) miningLoop(stop <-chan struct{}, interval time.Duration) {
+    t := time.NewTicker(interval)
+    defer t.Stop()
+
+    for {
+        select {
+        case <-stop:
+            return
+        case <-t.C:
+            n.MinePendingBlock()
+        }
+    }
+}
+
+// encode a Namecoin-style transaction into a PoW blockchain.Transaction
+// Uses JSON encoding to match what dns.go expects when parsing blocks
+func encodeNamecoinTxToBlockTx(tx *types.Transaction) *blockchain.Transaction {
+	if tx == nil {
+		return nil
+	}
+
+	// Encode as JSON to match the format expected by dns.go's extractDomainTxsFromBlock
+	// This ensures consistency between transaction creation and parsing
+	data, err := json.Marshal(tx)
+	if err != nil {
+		plog.Warn().Err(err).Msg("failed to marshal transaction to JSON")
+		return nil
+	}
+
+	return blockchain.NewTransaction(data)
+}
 
 // Validate the transaction regarding the state of the blockchain
 func (n *node) validateStateNameNewTx(tx *types.Transaction) error {
@@ -58,10 +93,13 @@ func (n *node) validateStateNameFirstUpdateTx(tx *types.Transaction, height uint
 	d, ok := ns.domains[tx.DomainName]
 
 	if ok {
+		// Domain exists - check if it's expired
+		if isDomainExpired(d, height) {
+			// Domain is expired, allow re-registration
+			return nil
+		}
+		// Domain exists and is not expired - cannot register
 		return xerrors.Errorf("domain %s already in use", tx.DomainName)
-	}
-	if ok && isDomainExpired(d, height) {
-		return xerrors.Errorf("domain expired")
 	}
 
 	return nil

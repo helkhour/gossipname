@@ -39,6 +39,8 @@ var (
 	peerTLC       sync.Map // map[*node]*tlcState
 	peerMissing   sync.Map // map[*node]*missingState
 	peerNameCoin  sync.Map // map[*node]*NameCoinState
+	peerPendingTx sync.Map // map[*node]*pendingTxState
+	peerChainSync sync.Map // map[*node]*chainSyncState
 )
 
 // ============================================================================
@@ -176,6 +178,35 @@ type NameCoinState struct {
 	domains map[string]*domainEntry
 }
 
+type pendingTxState struct {
+	mu  sync.Mutex
+	txs []*types.Transaction
+}
+
+func getPendingTxState(n *node) *pendingTxState {
+	if v, ok := peerPendingTx.Load(n); ok {
+		return v.(*pendingTxState)
+	}
+	ps := &pendingTxState{}
+	if v, loaded := peerPendingTx.LoadOrStore(n, ps); loaded {
+		return v.(*pendingTxState)
+	}
+	return ps
+}
+
+func addPendingTx(n *node, tx *types.Transaction) {
+	if tx == nil {
+		return
+	}
+	ps := getPendingTxState(n)
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+
+	// copy to avoid aliasing caller’s struct
+	copyTx := *tx
+	ps.txs = append(ps.txs, &copyTx)
+}
+
 func getNameCoinState(n *node) *NameCoinState {
 	if v, ok := peerNameCoin.Load(n); ok {
 		return v.(*NameCoinState)
@@ -197,8 +228,8 @@ func setNameNewEntry(n *node, tx *types.Transaction, commitHeight uint64) error 
 	}
 
 	ns := getNameCoinState(n)
-	ns.mu.RLock()
-	defer ns.mu.RUnlock()
+	ns.mu.Lock()
+	defer ns.mu.Unlock()
 	nameHashHex := hex.EncodeToString(tx.NameHash)
 	ns.commitments[nameHashHex] = &nameCommitEntry{FromOwner: tx.FromOwner,
 		NameHash:     tx.NameHash,
@@ -214,8 +245,8 @@ func setNameFirstUpdateEntry(n *node, tx *types.Transaction, registeredHeight ui
 		return xerrors.Errorf("not a name_firsupdate transaction")
 	}
 	ns := getNameCoinState(n)
-	ns.mu.RLock()
-	defer ns.mu.RUnlock()
+	ns.mu.Lock()
+	defer ns.mu.Unlock()
 
 	ns.domains[tx.DomainName] = &domainEntry{Domain: tx.DomainName,
 		Owner:            tx.FromOwner,
@@ -230,23 +261,92 @@ func setNameFirstUpdateEntry(n *node, tx *types.Transaction, registeredHeight ui
 func deleteCommitEntry(n *node, nameHash []byte) {
 	ns := getNameCoinState(n)
 
-	ns.mu.RLock()
-	defer ns.mu.RUnlock()
+	ns.mu.Lock()
+	defer ns.mu.Unlock()
 	nameHashHex := hex.EncodeToString(nameHash)
 	delete(ns.commitments, nameHashHex)
 
 }
+
 func updateDomain(n *node, name string, value string, currHeight uint64) {
 	ns := getNameCoinState(n)
 
-	ns.mu.RLock()
-	defer ns.mu.RUnlock()
+	ns.mu.Lock()
+	defer ns.mu.Unlock()
 
 	domainEntry := ns.domains[name]
+	if domainEntry == nil {
+		return
+	}
 
 	domainEntry.Value = value
 	domainEntry.ExpireHeight = currHeight + types.ExpirationDelay
+}
 
+// ============================================================================
+// Chain synchronization state
+// ============================================================================
+
+type chainSyncRequest struct {
+	originalLength int
+	done           chan struct{}
+}
+
+type chainSyncState struct {
+	mu             sync.Mutex
+	pendingRequests map[string]*chainSyncRequest
+}
+
+func getChainSyncState(n *node) *chainSyncState {
+	if v, ok := peerChainSync.Load(n); ok {
+		return v.(*chainSyncState)
+	}
+
+	cs := &chainSyncState{
+		pendingRequests: make(map[string]*chainSyncRequest),
+	}
+
+	if v, loaded := peerChainSync.LoadOrStore(n, cs); loaded {
+		return v.(*chainSyncState)
+	}
+	return cs
+}
+
+// applyBlockToNameCoinState applies the transactions from a successfully mined block
+// to the NameCoinState. This is called AFTER the block is added to the blockchain
+// to ensure state consistency.
+func applyBlockToNameCoinState(n *node, blockHeight uint64, acceptedTxs []*types.Transaction) {
+	if len(acceptedTxs) == 0 {
+		return
+	}
+
+	// Apply each transaction to NameCoinState in the same order they were validated
+	for _, tx := range acceptedTxs {
+		if tx == nil {
+			continue
+		}
+
+		switch tx.Type {
+		case types.TxNameNew:
+			if err := setNameNewEntry(n, tx, blockHeight); err != nil {
+				plog.Warn().Err(err).Msg("failed to apply name_new to state after mining")
+			}
+
+		case types.TxNameFirstUpdate:
+			if err := setNameFirstUpdateEntry(n, tx, blockHeight); err != nil {
+				plog.Warn().Err(err).Msg("failed to apply name_firstupdate to state after mining")
+			} else {
+				// remove commitment; reveal done
+				deleteCommitEntry(n, tx.NameHash)
+			}
+
+		case types.TxNameUpdate:
+			updateDomain(n, tx.DomainName, tx.Value, blockHeight)
+
+		default:
+			// Unknown transaction type, skip
+		}
+	}
 }
 
 // ============================================================================

@@ -9,9 +9,12 @@
 package impl
 
 import (
+	"bytes"
+	"encoding/json"
 	"time"
 
 	"github.com/rs/xid"
+	"go.dedis.ch/cs438/peer/impl/blockchain"
 	"go.dedis.ch/cs438/transport"
 	"go.dedis.ch/cs438/types"
 	"golang.org/x/xerrors"
@@ -494,12 +497,281 @@ func (n *node) execTLCMessage(m types.Message, pkt transport.Packet) error {
 // --------------------- Tx msg --------------------------------
 
 func (n *node) execTxMsg(m types.Message, pkt transport.Packet) error {
-
-	_, ok := m.(*types.TxMsg)
+	txMsg, ok := m.(*types.TxMsg)
 	if !ok {
-		return xerrors.Errorf("tlc: wrong type")
+		return xerrors.Errorf("txmsg: wrong type")
+	}
+
+	// Basic format check; if invalid, just drop it.
+	if err := txMsg.Tx.ValidateFormatTx(); err != nil {
+		plog.Warn().Err(err).Msg("dropping malformed tx")
+		return nil
+	}
+
+	// Enqueue for mining into a future block.
+	addPendingTx(n, &txMsg.Tx)
+	return nil
+}
+
+// --------------------- Block msg --------------------------------
+
+func (n *node) execBlockMsg(m types.Message, pkt transport.Packet) error {
+	blockMsg, ok := m.(*types.BlockMsg)
+	if !ok {
+		return xerrors.Errorf("blockmsg: wrong type")
+	}
+
+	// Convert BlockData to blockchain.Block
+	newBlock := convertBlockDataToBlock(blockMsg.Block)
+	if newBlock == nil {
+		plog.Warn().Msg("dropping invalid block: conversion failed")
+		return nil
+	}
+
+	// Validate the block
+	if !validateBlock(newBlock) {
+		plog.Warn().Msg("dropping invalid block: validation failed")
+		return nil
+	}
+
+	// Try to add the block to our chain or reorganize if needed
+	reorganized := n.handleIncomingBlock(newBlock)
+	if reorganized {
+		plog.Info().
+			Int("height", newBlock.Index).
+			Msg("chain reorganized to longer chain")
 	}
 
 	return nil
+}
 
+// convertBlockDataToBlock converts types.BlockData to blockchain.Block
+func convertBlockDataToBlock(bd types.BlockData) *blockchain.Block {
+	txs := make([]*blockchain.Transaction, len(bd.Transactions))
+	for i, tx := range bd.Transactions {
+		txs[i] = &blockchain.Transaction{
+			ID:   tx.ID,
+			Data: tx.Data,
+		}
+	}
+
+	return &blockchain.Block{
+		Index:        bd.Index,
+		Timestamp:    bd.Timestamp,
+		PrevHash:     bd.PrevHash,
+		Hash:         bd.Hash,
+		Nonce:        bd.Nonce,
+		Transactions: txs,
+	}
+}
+
+// validateBlock validates a single block (hash, PoW, structure)
+func validateBlock(b *blockchain.Block) bool {
+	if b == nil {
+		return false
+	}
+
+	// Verify hash matches computed hash
+	computed := b.ComputeHash()
+	if !bytes.Equal(computed, b.Hash) {
+		return false
+	}
+
+	// Verify proof-of-work (imported from blockchain package)
+	// We need to check if hash has required leading zeros
+	if len(b.Hash) < 2 {
+		return false
+	}
+	for i := 0; i < 2; i++ {
+		if b.Hash[i] != 0 {
+			return false
+		}
+	}
+
+	return true
+}
+
+// handleIncomingBlock processes an incoming block and handles chain reorganization if needed.
+// Returns true if chain was reorganized, false otherwise.
+func (n *node) handleIncomingBlock(newBlock *blockchain.Block) bool {
+	bc := n.GetBlockchain()
+	lastBlock := bc.LastBlock()
+
+	// Case 1: Block extends our current chain
+	if lastBlock != nil && bytes.Equal(newBlock.PrevHash, lastBlock.Hash) {
+		if newBlock.Index == lastBlock.Index+1 {
+			// Valid next block - add it
+			bc.Blocks = append(bc.Blocks, newBlock)
+			// Update DNS state
+			if n.dnsState != nil {
+				n.dnsState.ApplyBlock(newBlock)
+			}
+			// Update NameCoin state
+			applyBlockToNameCoinState(n, uint64(newBlock.Index), extractTransactionsFromBlock(newBlock))
+			return false
+		}
+	}
+
+	// Case 2: Block is from a different chain or orphaned
+	// If the block's index is higher than ours, we received a block from a longer chain
+	// In a full implementation, we'd request the full chain, but for simplicity,
+	// we'll just accept individual blocks that extend any valid chain segment
+
+	// Check if this block can be added to any point in our chain
+	if lastBlock != nil && newBlock.Index > lastBlock.Index {
+		// This block is from a longer chain - we should reorganize
+		// For now, we'll check if we can build a valid chain with this block
+		// In practice, we'd request the full chain from the peer
+
+		// Try to find where this block fits
+		for i := len(bc.Blocks) - 1; i >= 0; i-- {
+			if bytes.Equal(newBlock.PrevHash, bc.Blocks[i].Hash) {
+				// Found the parent - this block extends a fork
+				// For longest chain, we'd need the full chain, but for now
+				// we'll just note that we received a block from a longer chain
+				plog.Info().
+					Int("our_height", lastBlock.Index).
+					Int("block_height", newBlock.Index).
+					Msg("received block from longer chain - chain reorganization needed")
+				return false
+			}
+		}
+	}
+
+	return false
+}
+
+// extractTransactionsFromBlock extracts types.Transaction from a blockchain.Block
+func extractTransactionsFromBlock(b *blockchain.Block) []*types.Transaction {
+	if b == nil {
+		return nil
+	}
+
+	var txs []*types.Transaction
+	for _, btx := range b.Transactions {
+		if btx == nil || len(btx.Data) == 0 {
+			continue
+		}
+
+		var tx types.Transaction
+		if err := json.Unmarshal(btx.Data, &tx); err == nil {
+			txs = append(txs, &tx)
+		}
+	}
+
+	return txs
+}
+
+// --------------------- Chain Request/Response msg --------------------------------
+
+func (n *node) execChainRequestMsg(m types.Message, pkt transport.Packet) error {
+	reqMsg, ok := m.(*types.ChainRequestMsg)
+	if !ok {
+		return xerrors.Errorf("chainrequestmsg: wrong type")
+	}
+
+	// Get our blockchain
+	bc := n.GetBlockchain()
+	if bc == nil {
+		return xerrors.Errorf("blockchain is nil")
+	}
+
+	// Convert our blockchain to BlockData array
+	blocks := make([]types.BlockData, len(bc.Blocks))
+	for i, b := range bc.Blocks {
+		bd := convertBlockToBlockData(b)
+		if bd != nil {
+			blocks[i] = *bd
+		}
+	}
+
+	// Send response back to requester
+	from := ""
+	if pkt.Header != nil {
+		from = pkt.Header.Source
+		if from == "" {
+			from = pkt.Header.RelayedBy
+		}
+	}
+
+	if from == "" {
+		return nil // Can't respond without source
+	}
+
+	response := &types.ChainResponseMsg{
+		RequestID: reqMsg.RequestID,
+		Blocks:    blocks,
+	}
+
+	msg, err := n.conf.MessageRegistry.MarshalMessage(response)
+	if err != nil {
+		plog.Warn().Err(err).Msg("failed to marshal chain response")
+		return nil
+	}
+
+	err = n.Unicast(from, msg)
+	if err != nil {
+		plog.Warn().Err(err).Msg("failed to send chain response")
+	}
+
+	return nil
+}
+
+func (n *node) execChainResponseMsg(m types.Message, pkt transport.Packet) error {
+	respMsg, ok := m.(*types.ChainResponseMsg)
+	if !ok {
+		return xerrors.Errorf("chainresponsemsg: wrong type")
+	}
+
+	// Check if we're still waiting for this response
+	cs := getChainSyncState(n)
+	cs.mu.Lock()
+	waiting, ok := cs.pendingRequests[respMsg.RequestID]
+	if !ok {
+		cs.mu.Unlock()
+		return nil // Not waiting for this response
+	}
+	delete(cs.pendingRequests, respMsg.RequestID)
+	cs.mu.Unlock()
+
+	// Convert BlockData array to blockchain.Block array
+	blocks := make([]*blockchain.Block, len(respMsg.Blocks))
+	for i, bd := range respMsg.Blocks {
+		blocks[i] = convertBlockDataToBlock(bd)
+		if blocks[i] == nil {
+			plog.Warn().Msgf("failed to convert block %d in chain response", i)
+			return nil
+		}
+	}
+
+	// Validate the received chain
+	if !blockchain.ValidateChain(blocks) {
+		plog.Warn().Msg("received invalid chain in chain response")
+		return nil
+	}
+
+	// Check if this chain is longer than what we have
+	bc := n.GetBlockchain()
+	if len(blocks) > bc.Length() {
+		// Reorganize to the longer chain
+		reorganized := bc.ReorganizeChain(blocks)
+		if reorganized {
+			plog.Info().
+				Int("old_length", waiting.originalLength).
+				Int("new_length", len(blocks)).
+				Msg("chain synchronized: reorganized to longer chain")
+
+			// Rebuild all state from the new chain
+			n.rebuildStateFromBlockchain(bc)
+		}
+	} else if len(blocks) == bc.Length() {
+		// Same length - verify it matches (could be different chain)
+		// For now, we'll just log it
+		plog.Debug().Msg("received chain of same length - keeping current")
+	}
+
+	// Notify waiting goroutine
+	close(waiting.done)
+
+	return nil
 }
