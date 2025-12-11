@@ -46,6 +46,7 @@ type BlockData struct {
 	PrevHash     []byte
 	Hash         []byte
 	Nonce        uint64
+	Miner        string
 	Transactions []BlockTransaction
 }
 

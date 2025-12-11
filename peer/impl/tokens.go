@@ -89,8 +89,10 @@ func readVarStringForTokens(data []byte, off *int) (string, bool) {
 }
 
 func getBlockMiner(block *blockchain.Block) string {
-	// TODO: Implement when miner extraction is available
-	return ""
+	if block == nil {
+		return ""
+	}
+	return block.Miner
 }
 
 // Internal Helpers

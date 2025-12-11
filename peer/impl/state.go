@@ -41,6 +41,7 @@ var (
 	peerNameCoin  sync.Map // map[*node]*NameCoinState
 	peerPendingTx sync.Map // map[*node]*pendingTxState
 	peerChainSync sync.Map // map[*node]*chainSyncState
+	peerTokens    sync.Map // map[*node]*TokenState
 )
 
 // ============================================================================
@@ -310,6 +311,29 @@ func getChainSyncState(n *node) *chainSyncState {
 		return v.(*chainSyncState)
 	}
 	return cs
+}
+
+func getTokenState(n *node) *TokenState {
+	if v, ok := peerTokens.Load(n); ok {
+		return v.(*TokenState)
+	}
+
+	ts := NewTokenState()
+	
+	// Bootstrap: give the peer initial tokens (5 tokens)
+	if n.conf.Socket != nil {
+		addr := n.conf.Socket.GetAddress()
+		if addr != "" {
+			ts.mu.Lock()
+			ts.balances[addr] = 5
+			ts.mu.Unlock()
+		}
+	}
+
+	if v, loaded := peerTokens.LoadOrStore(n, ts); loaded {
+		return v.(*TokenState)
+	}
+	return ts
 }
 
 // applyBlockToNameCoinState applies the transactions from a successfully mined block

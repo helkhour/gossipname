@@ -19,6 +19,7 @@ type Block struct {
 	PrevHash     []byte         // hash of the previous block
 	Hash         []byte         // hash of this block (header)
 	Nonce        uint64         // proof-of-work nonce
+	Miner        string         // address of the miner who created this block
 	Transactions []*Transaction // transactions included in the block
 }
 

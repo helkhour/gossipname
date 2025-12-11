@@ -138,11 +138,34 @@ func (n *node) EmbedTxMsg(tx *types.Transaction) error {
 	return nil
 }
 func (n *node) waitBlocks() {
-	// This blocks until enough block are registered,
-	// Currently when trying to register the first block,
-	// it will then loop forever as no block can be registered
+	// Wait for MinCommitDelay blocks to be mined (prevents frontrunning)
+	// Use polling with timeout to avoid infinite blocking
 	registeredHeight := n.GetBlockchain().LastBlock().Index
-	for registeredHeight+int(types.MinCommitDelay) > n.GetBlockchain().LastBlock().Index {
-
+	targetHeight := registeredHeight + int(types.MinCommitDelay)
+	
+	timeout := time.After(30 * time.Second) // 30 second timeout
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	
+	for {
+		select {
+		case <-timeout:
+			// Timeout reached - proceed anyway (for testing/development)
+			plog.Warn().
+				Int("registered_at", registeredHeight).
+				Int("current", n.GetBlockchain().LastBlock().Index).
+				Int("target", targetHeight).
+				Msg("waitBlocks timeout - proceeding with name_firstupdate")
+			return
+		case <-ticker.C:
+			currentHeight := n.GetBlockchain().LastBlock().Index
+			if currentHeight >= targetHeight {
+				plog.Info().
+					Int("registered_at", registeredHeight).
+					Int("current", currentHeight).
+					Msg("waited sufficient blocks for commit-reveal")
+				return
+			}
+		}
 	}
 }

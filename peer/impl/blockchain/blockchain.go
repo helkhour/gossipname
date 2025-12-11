@@ -52,6 +52,24 @@ func (bc *Blockchain) AddBlock(txs []*Transaction) *Block {
 	return block
 }
 
+// AddBlockWithMiner mines and appends a new block with a specified miner address.
+func (bc *Blockchain) AddBlockWithMiner(txs []*Transaction, miner string) *Block {
+	last := bc.LastBlock()
+
+	block := &Block{
+		Index:        last.Index + 1,
+		Timestamp:    time.Now().Unix(),
+		PrevHash:     last.Hash,
+		Miner:        miner,
+		Transactions: txs,
+	}
+
+	block.Mine()
+	bc.Blocks = append(bc.Blocks, block)
+
+	return block
+}
+
 // Length returns the number of blocks in the chain (including genesis).
 func (bc *Blockchain) Length() int {
 	return len(bc.Blocks)
@@ -257,6 +275,7 @@ func BlockDataToBlock(bd interface{}) *Block {
 		PrevHash     []byte
 		Hash         []byte
 		Nonce        uint64
+		Miner        string
 		Transactions []BlockTransaction
 	}
 
@@ -284,6 +303,7 @@ func BlockDataToBlock(bd interface{}) *Block {
 		PrevHash:     bdTyped.PrevHash,
 		Hash:         bdTyped.Hash,
 		Nonce:        bdTyped.Nonce,
+		Miner:        bdTyped.Miner,
 		Transactions: txs,
 	}
 }
