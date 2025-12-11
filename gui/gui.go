@@ -14,6 +14,7 @@ import (
 	"go.dedis.ch/cs438/gui/httpnode"
 	"go.dedis.ch/cs438/peer"
 	"go.dedis.ch/cs438/peer/impl"
+	_ "go.dedis.ch/cs438/registry" // Ensure GlobalRegistry.init() runs to register blockchain messages
 	"go.dedis.ch/cs438/registry/standard"
 
 	"go.dedis.ch/cs438/storage"
