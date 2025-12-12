@@ -1,10 +1,9 @@
 package impl
 
 import (
-	"fmt"
-
+	"crypto/rand"
 	"crypto/sha256"
-	"math/rand/v2"
+	"fmt"
 
 	"go.dedis.ch/cs438/types"
 	"golang.org/x/xerrors"
@@ -171,9 +170,12 @@ func (n *node) RegisterDomain(name string, fee uint64) error {
 
 	// Create a name_new transaction
 	// Compute name hash of the name and a random salt
-	salt := make([]byte, 10)
-	for i := range 10 {
-		salt[i] = byte(rand.IntN(100))
+
+	salt := make([]byte, 32)
+	_, err := rand.Read(salt)
+
+	if err != nil {
+		return err
 	}
 
 	nameHash := types.ComputeTxNameHash(name, salt)
@@ -182,7 +184,7 @@ func (n *node) RegisterDomain(name string, fee uint64) error {
 
 	txNameNew := NewNameNewTx(n.conf.Socket.GetAddress(), nameHash, fee, signature)
 	// Validate the format of the transaction
-	err := txNameNew.ValidateFormatTx()
+	err = txNameNew.ValidateFormatTx()
 
 	if err != nil {
 		return xerrors.Errorf("tx format error: %w", err)
