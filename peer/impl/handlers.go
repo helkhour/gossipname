@@ -561,6 +561,7 @@ func convertBlockDataToBlock(bd types.BlockData) *blockchain.Block {
 		PrevHash:     bd.PrevHash,
 		Hash:         bd.Hash,
 		Nonce:        bd.Nonce,
+		Miner:        bd.Miner,
 		Transactions: txs,
 	}
 }
@@ -607,7 +608,17 @@ func (n *node) handleIncomingBlock(newBlock *blockchain.Block) bool {
 				n.dnsState.ApplyBlock(newBlock)
 			}
 			// Update NameCoin state
-			applyBlockToNameCoinState(n, uint64(newBlock.Index), extractTransactionsFromBlock(newBlock))
+			txs := extractTransactionsFromBlock(newBlock)
+			applyBlockToNameCoinState(n, uint64(newBlock.Index), txs)
+			
+			// Award miner reward and charge fees for incoming blocks
+			tokenState := getTokenState(n)
+			if tokenState != nil && newBlock.Miner != "" {
+				tokenState.ApplyBlockReward(newBlock.Miner)
+			}
+			// Note: Fees were already charged by the miner who created the block
+			// We don't re-charge them here
+			
 			return false
 		}
 	}

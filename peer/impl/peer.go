@@ -60,7 +60,13 @@ func (n *node) getDNSState() *dns.DNSState {
 
 // MineBlock appends a block *and* updates the DNS view.
 func (n *node) MineBlock(txs []*blockchain.Transaction) *blockchain.Block {
-	blk := n.GetBlockchain().AddBlock(txs)
+	// Get miner address
+	minerAddr := ""
+	if n.conf.Socket != nil {
+		minerAddr = n.conf.Socket.GetAddress()
+	}
+	
+	blk := n.GetBlockchain().AddBlockWithMiner(txs, minerAddr)
 	if n.dnsState != nil {
 		n.dnsState.ApplyBlock(blk) // incremental update
 	}
@@ -114,6 +120,7 @@ func convertBlockToBlockData(b *blockchain.Block) *types.BlockData {
 		PrevHash:     b.PrevHash,
 		Hash:         b.Hash,
 		Nonce:        b.Nonce,
+		Miner:        b.Miner,
 		Transactions: txs,
 	}
 }
@@ -174,8 +181,10 @@ func (n *node) MinePendingBlock() *blockchain.Block {
 
 	bc := n.GetBlockchain()
 	currHeight := uint64(bc.LastBlock().Index)
+	tokenState := getTokenState(n)
 
 	var accepted []*types.Transaction
+	var acceptedBtxs []*blockchain.Transaction
 
 	// 2) Validate transactions WITHOUT applying to state (state will be updated after block is mined)
 	for _, tx := range txs {
@@ -192,34 +201,53 @@ func (n *node) MinePendingBlock() *blockchain.Block {
 			continue
 		}
 
+		// 3) Encode to blockchain.Transaction for fee checking
+		btx := encodeNamecoinTxToBlockTx(tx)
+		if btx == nil {
+			plog.Warn().Msg("dropping tx: failed to encode")
+			continue
+		}
+
+		// 4) Check and charge fee
+		if !tokenState.ChargeFeeFromTx(btx) {
+			owner := extractTxOwner(btx)
+			txType := extractTxType(btx)
+			fee := tokenState.getFee(txType)
+			plog.Warn().
+				Str("owner", owner).
+				Uint64("fee", fee).
+				Uint64("balance", tokenState.GetBalance(owner)).
+				Msg("dropping tx: insufficient tokens for fee")
+			continue
+		}
+
 		accepted = append(accepted, tx)
+		acceptedBtxs = append(acceptedBtxs, btx)
 	}
 
 	if len(accepted) == 0 {
 		return nil
 	}
 
-	// 3) Map accepted Namecoin txs to blockchain.Transaction
-	var blkTxs []*blockchain.Transaction
-	for _, ntx := range accepted {
-		btx := encodeNamecoinTxToBlockTx(ntx)
-		if btx != nil {
-			blkTxs = append(blkTxs, btx)
-		}
-	}
-
-	if len(blkTxs) == 0 {
-		return nil
-	}
-
-	// 4) Mine and append the block (also updates DNSState via MineBlock())
+	// 5) Mine and append the block (also updates DNSState via MineBlock())
 	start := time.Now()
-	blk := n.MineBlock(blkTxs)
+	blk := n.MineBlock(acceptedBtxs)
 	if blk == nil {
 		return nil
 	}
 
-	// 5) After block is successfully mined, apply transactions to NameCoinState
+	// 6) Award miner reward
+	minerAddr := n.conf.Socket.GetAddress()
+	if minerAddr != "" {
+		tokenState.ApplyBlockReward(minerAddr)
+		plog.Debug().
+			Str("miner", minerAddr).
+			Uint64("reward", tokenState.RewardPerBlock).
+			Uint64("new_balance", tokenState.GetBalance(minerAddr)).
+			Msg("awarded mining reward")
+	}
+
+	// 7) After block is successfully mined, apply transactions to NameCoinState
 	// This ensures state is only updated when blocks are confirmed
 	applyBlockToNameCoinState(n, uint64(blk.Index), accepted)
 
