@@ -11,6 +11,7 @@ package impl
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/rs/xid"
@@ -528,18 +529,41 @@ func (n *node) execBlockMsg(m types.Message, pkt transport.Packet) error {
 		return nil
 	}
 
+	// Log block reception
+	myAddr := ""
+	if n.conf.Socket != nil {
+		myAddr = n.conf.Socket.GetAddress()
+	}
+	myHeight := n.GetBlockchain().Length() - 1
+	plog.Debug().
+		Str("from", pkt.Header.Source).
+		Str("to", myAddr).
+		Int("received_height", newBlock.Index).
+		Str("miner", newBlock.Miner).
+		Str("hash", fmt.Sprintf("%x", newBlock.Hash[:8])).
+		Int("my_height", myHeight).
+		Msg("📨 received block message")
+
 	// Validate the block
 	if !validateBlock(newBlock) {
-		plog.Warn().Msg("dropping invalid block: validation failed")
+		plog.Warn().
+			Int("height", newBlock.Index).
+			Msg("dropping invalid block: validation failed")
 		return nil
 	}
 
 	// Try to add the block to our chain or reorganize if needed
-	reorganized := n.handleIncomingBlock(newBlock)
+	reorganized, action := n.handleIncomingBlock(newBlock)
 	if reorganized {
 		plog.Info().
 			Int("height", newBlock.Index).
 			Msg("chain reorganized to longer chain")
+	}
+
+	// If we need to request the chain, do it now
+	if action == "request_chain" {
+		// Request chain from the peer who sent this block
+		n.requestChainFromPeer(pkt.Header.Source)
 	}
 
 	return nil
@@ -594,14 +618,25 @@ func validateBlock(b *blockchain.Block) bool {
 
 // handleIncomingBlock processes an incoming block and handles chain reorganization if needed.
 // Returns true if chain was reorganized, false otherwise.
-func (n *node) handleIncomingBlock(newBlock *blockchain.Block) bool {
+func (n *node) handleIncomingBlock(newBlock *blockchain.Block) (bool, string) {
 	bc := n.GetBlockchain()
 	lastBlock := bc.LastBlock()
+
+	myAddr := ""
+	if n.conf.Socket != nil {
+		myAddr = n.conf.Socket.GetAddress()
+	}
 
 	// Case 1: Block extends our current chain
 	if lastBlock != nil && bytes.Equal(newBlock.PrevHash, lastBlock.Hash) {
 		if newBlock.Index == lastBlock.Index+1 {
 			// Valid next block - add it
+			plog.Debug().
+				Str("peer", myAddr).
+				Int("new_height", newBlock.Index).
+				Str("miner", newBlock.Miner).
+				Msg("✅ accepted block - extends current chain")
+
 			bc.Blocks = append(bc.Blocks, newBlock)
 			// Update DNS state
 			if n.dnsState != nil {
@@ -610,7 +645,7 @@ func (n *node) handleIncomingBlock(newBlock *blockchain.Block) bool {
 			// Update NameCoin state
 			txs := extractTransactionsFromBlock(newBlock)
 			applyBlockToNameCoinState(n, uint64(newBlock.Index), txs)
-			
+
 			// Award miner reward and charge fees for incoming blocks
 			tokenState := getTokenState(n)
 			if tokenState != nil && newBlock.Miner != "" {
@@ -618,38 +653,52 @@ func (n *node) handleIncomingBlock(newBlock *blockchain.Block) bool {
 			}
 			// Note: Fees were already charged by the miner who created the block
 			// We don't re-charge them here
-			
-			return false
+
+			return false, ""
 		}
 	}
 
 	// Case 2: Block is from a different chain or orphaned
 	// If the block's index is higher than ours, we received a block from a longer chain
-	// In a full implementation, we'd request the full chain, but for simplicity,
-	// we'll just accept individual blocks that extend any valid chain segment
+	// Request the full chain from the sender
 
 	// Check if this block can be added to any point in our chain
 	if lastBlock != nil && newBlock.Index > lastBlock.Index {
-		// This block is from a longer chain - we should reorganize
-		// For now, we'll check if we can build a valid chain with this block
-		// In practice, we'd request the full chain from the peer
-
-		// Try to find where this block fits
+		// Check if we can find the parent in our chain
+		parentFound := false
 		for i := len(bc.Blocks) - 1; i >= 0; i-- {
 			if bytes.Equal(newBlock.PrevHash, bc.Blocks[i].Hash) {
-				// Found the parent - this block extends a fork
-				// For longest chain, we'd need the full chain, but for now
-				// we'll just note that we received a block from a longer chain
-				plog.Info().
-					Int("our_height", lastBlock.Index).
-					Int("block_height", newBlock.Index).
-					Msg("received block from longer chain - chain reorganization needed")
-				return false
+				parentFound = true
+				break
 			}
 		}
+
+		if !parentFound {
+			// We're missing intermediate blocks - request the full chain
+			plog.Info().
+				Str("peer", myAddr).
+				Int("my_height", lastBlock.Index).
+				Int("received_height", newBlock.Index).
+				Str("miner", newBlock.Miner).
+				Msg("⚠️ BLOCK GAP DETECTED - requesting full chain from sender")
+
+			// Return sender address so we can request chain
+			return false, "request_chain"
+		}
+	} else if lastBlock != nil && newBlock.Index <= lastBlock.Index {
+		plog.Debug().
+			Str("peer", myAddr).
+			Int("my_height", lastBlock.Index).
+			Int("received_height", newBlock.Index).
+			Msg("❌ BLOCK REJECTED - old block (already have this height or newer)")
+	} else {
+		plog.Warn().
+			Str("peer", myAddr).
+			Int("received_height", newBlock.Index).
+			Msg("❌ BLOCK REJECTED - unknown reason")
 	}
 
-	return false
+	return false, ""
 }
 
 // extractTransactionsFromBlock extracts types.Transaction from a blockchain.Block
@@ -674,6 +723,68 @@ func extractTransactionsFromBlock(b *blockchain.Block) []*types.Transaction {
 }
 
 // --------------------- Chain Request/Response msg --------------------------------
+
+// requestChainFromPeer sends a chain request to a specific peer
+func (n *node) requestChainFromPeer(peerAddr string) {
+	if peerAddr == "" {
+		return
+	}
+
+	// Get our current blockchain length
+	bc := n.GetBlockchain()
+	if bc == nil {
+		return
+	}
+
+	// Create request
+	reqID := fmt.Sprintf("chain-req-%d-%s", time.Now().UnixNano(), peerAddr)
+	request := &types.ChainRequestMsg{RequestID: reqID}
+
+	msg, err := n.conf.MessageRegistry.MarshalMessage(request)
+	if err != nil {
+		plog.Warn().Err(err).Msg("failed to marshal chain request")
+		return
+	}
+
+	// Register the pending request
+	cs := getChainSyncState(n)
+	cs.mu.Lock()
+	doneCh := make(chan struct{})
+	cs.pendingRequests[reqID] = &chainSyncRequest{
+		originalLength: bc.Length(),
+		done:           doneCh,
+	}
+	cs.mu.Unlock()
+
+	// Send request
+	err = n.Unicast(peerAddr, msg)
+	if err != nil {
+		plog.Warn().Err(err).Str("peer", peerAddr).Msg("failed to send chain request")
+		// Clean up pending request
+		cs.mu.Lock()
+		delete(cs.pendingRequests, reqID)
+		cs.mu.Unlock()
+		return
+	}
+
+	plog.Info().
+		Str("peer", peerAddr).
+		Str("reqID", reqID).
+		Msg("📡 sent chain request to peer")
+
+	// Wait for response in background (with timeout)
+	go func() {
+		select {
+		case <-doneCh:
+			plog.Debug().Str("peer", peerAddr).Msg("✅ chain sync completed")
+		case <-time.After(30 * time.Second):
+			plog.Warn().Str("peer", peerAddr).Msg("⏱️ chain request timeout")
+			cs.mu.Lock()
+			delete(cs.pendingRequests, reqID)
+			cs.mu.Unlock()
+		}
+	}()
+}
 
 func (n *node) execChainRequestMsg(m types.Message, pkt transport.Packet) error {
 	reqMsg, ok := m.(*types.ChainRequestMsg)
@@ -734,51 +845,88 @@ func (n *node) execChainResponseMsg(m types.Message, pkt transport.Packet) error
 		return xerrors.Errorf("chainresponsemsg: wrong type")
 	}
 
+	myAddr := ""
+	if n.conf.Socket != nil {
+		myAddr = n.conf.Socket.GetAddress()
+	}
+
 	// Check if we're still waiting for this response
 	cs := getChainSyncState(n)
 	cs.mu.Lock()
 	waiting, ok := cs.pendingRequests[respMsg.RequestID]
 	if !ok {
 		cs.mu.Unlock()
+		plog.Debug().
+			Str("peer", myAddr).
+			Str("reqID", respMsg.RequestID).
+			Msg("received chain response but not waiting for it")
 		return nil // Not waiting for this response
 	}
 	delete(cs.pendingRequests, respMsg.RequestID)
 	cs.mu.Unlock()
+
+	plog.Info().
+		Str("peer", myAddr).
+		Int("chain_length", len(respMsg.Blocks)).
+		Str("from", pkt.Header.Source).
+		Msg("📨 received chain response")
 
 	// Convert BlockData array to blockchain.Block array
 	blocks := make([]*blockchain.Block, len(respMsg.Blocks))
 	for i, bd := range respMsg.Blocks {
 		blocks[i] = convertBlockDataToBlock(bd)
 		if blocks[i] == nil {
-			plog.Warn().Msgf("failed to convert block %d in chain response", i)
+			plog.Warn().
+				Str("peer", myAddr).
+				Msgf("failed to convert block %d in chain response", i)
 			return nil
 		}
 	}
 
 	// Validate the received chain
 	if !blockchain.ValidateChain(blocks) {
-		plog.Warn().Msg("received invalid chain in chain response")
+		plog.Warn().
+			Str("peer", myAddr).
+			Msg("received invalid chain in chain response")
 		return nil
 	}
 
 	// Check if this chain is longer than what we have
 	bc := n.GetBlockchain()
-	if len(blocks) > bc.Length() {
+	myLength := bc.Length()
+
+	plog.Debug().
+		Str("peer", myAddr).
+		Int("my_length", myLength).
+		Int("received_length", len(blocks)).
+		Msg("comparing chain lengths")
+
+	if len(blocks) > myLength {
 		// Reorganize to the longer chain
 		reorganized := bc.ReorganizeChain(blocks)
 		if reorganized {
 			plog.Info().
+				Str("peer", myAddr).
 				Int("old_length", waiting.originalLength).
 				Int("new_length", len(blocks)).
-				Msg("chain synchronized: reorganized to longer chain")
+				Msg("✅ chain synchronized: reorganized to longer chain")
 
 			// Rebuild all state from the new chain
 			n.rebuildStateFromBlockchain(bc)
+		} else {
+			plog.Warn().
+				Str("peer", myAddr).
+				Msg("⚠️ chain reorganization failed")
 		}
-	} else if len(blocks) == bc.Length() {
+	} else if len(blocks) == myLength {
 		// Same length - verify it matches (could be different chain)
-		// For now, we'll just log it
-		plog.Debug().Msg("received chain of same length - keeping current")
+		plog.Debug().
+			Str("peer", myAddr).
+			Msg("received chain of same length - keeping current")
+	} else {
+		plog.Debug().
+			Str("peer", myAddr).
+			Msg("received shorter chain - ignoring")
 	}
 
 	// Notify waiting goroutine
