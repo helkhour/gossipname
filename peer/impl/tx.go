@@ -3,6 +3,7 @@ package impl
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 
 	"go.dedis.ch/cs438/types"
@@ -97,7 +98,7 @@ func (n *node) ValidateStateTx(tx *types.Transaction, currHeight uint64) error {
 	case types.TxNameNew:
 		return n.validateStateNameNewTx(tx)
 	case types.TxNameFirstUpdate:
-		return n.validateStateNameFirstUpdateTx(tx, currHeight)
+		return n.validateStateNameFirstUpdateTx(tx)
 	case types.TxNameUpdate:
 		return n.validateStateNameUpdateTx(tx, currHeight)
 	default:
@@ -107,42 +108,68 @@ func (n *node) ValidateStateTx(tx *types.Transaction, currHeight uint64) error {
 
 //Transaction logic
 
-func (n *node) ProcessNameNewEntry(tx *types.Transaction, commitHeight uint64) error {
-
+func (n *node) ProcessNameNewEntry(tx *types.Transaction) error {
+	plog.Info().Str("peer", n.conf.Socket.GetAddress()).
+		Msg("received name_new")
+	currHeight := n.GetBlockchain().LastBlock().Index
 	// Validation of the name_new tx
 	err := tx.ValidateFormatTx()
 	if err != nil {
 		return xerrors.Errorf("tx format error: %w", err)
 	}
-	err = n.ValidateStateTx(tx, uint64(n.GetBlockchain().LastBlock().Index))
+	err = n.ValidateStateTx(tx, uint64(currHeight))
 	if err != nil {
 		return xerrors.Errorf("tx state error: %w", err)
 	}
-
+	plog.Info().Str("peer", n.conf.Socket.GetAddress()).
+		Msg("adding name new entry to pendin")
 	// Modification of the transactions state, commit
-	err = setNameNewEntry(n, tx, commitHeight)
+	// Enqueue for mining into a future block.
+
+	addPendingTx(n, tx)
+
+	go func() {
+		n.mineUntilFirstUpdate(tx)
+	}()
+	//err = setNameNewEntry(n, tx, commitHeight)
 	return err
 }
 func (n *node) ProcessNameFirstUpdatate(tx *types.Transaction, registerHeight uint64) error {
+	plog.Info().Msgf("%s: recieved first update", n.conf.Socket.GetAddress())
 	// Validation of the transaction
+	plog.Info().Msgf("%s: commit key %s", n.conf.Socket.GetAddress(), hex.EncodeToString(tx.NameHash))
+
 	err := tx.ValidateFormatTx()
 	if err != nil {
 		return xerrors.Errorf("tx format error:")
 	}
+	plog.Info().Msgf("%s: validating first update state", n.conf.Socket.GetAddress())
 
 	err = n.ValidateStateTx(tx, registerHeight)
 	if err != nil {
+		plog.Info().Msgf("%s: error: %s", n.conf.Socket.GetAddress(), err)
 		return xerrors.Errorf("tx state error: %w", err)
 	}
+	plog.Info().Msgf("%s: getting notifiers", n.conf.Socket.GetAddress())
 
-	// Updates the domain name entry
-	err = setNameFirstUpdateEntry(n, tx, registerHeight)
-	if err != nil {
-		return xerrors.Errorf("Error updating domain: %w", err)
+	updateNotifier := getfUpdateNotifier(n, hex.EncodeToString(tx.NameHash))
+	if updateNotifier == nil {
+		plog.Info().Msgf("%s: error getting notifier", n.conf.Socket.GetAddress())
+		return xerrors.Errorf("%s: error getting notifier", n.conf.Socket.GetAddress())
 	}
-	//delete the commit entry
-	deleteCommitEntry(n, tx.NameHash)
+	plog.Info().Msgf("%s: notifying notifiers", n.conf.Socket.GetAddress())
 
+	updateNotifier <- tx
+	// Updates the domain name entry ( should be done once the block is mined)
+	//err = setNameFirstUpdateEntry(n, tx, registerHeight)
+	//if err != nil {
+	//	return xerrors.Errorf("Error updating domain: %w", err)
+	//}
+	//delete the commit entry
+	//deleteCommitEntry(n, tx.NameHash)
+	// Enqueue for mining into a future block.
+	plog.Info().Msgf("%s: adding to pending tx first update", n.conf.Socket.GetAddress())
+	addPendingTx(n, tx)
 	return err
 }
 
@@ -161,8 +188,10 @@ func (n *node) ProcessNameUpdate(tx *types.Transaction) error {
 	// Update of the transactions State
 	// replace the value store in domain and extend Expiration by
 	// Expiration Delay
-	updateDomain(n, tx.DomainName, tx.Value, uint64(n.GetBlockchain().LastBlock().Index))
+	//updateDomain(n, tx.DomainName, tx.Value, uint64(n.GetBlockchain().LastBlock().Index))
+	// Enqueue for mining into a future block.
 
+	addPendingTx(n, tx)
 	return nil
 }
 
@@ -197,18 +226,27 @@ func (n *node) RegisterDomain(name string, fee uint64) error {
 	if err != nil {
 		return xerrors.Errorf("Error marshalling tx msg: %w", err)
 	}
+	plog.Info().
+		Str("node", n.conf.Socket.GetAddress()).
+		Msg("starts broadcasting tx")
+
 	// Broadcast the transaction
 	n.Broadcast(transportMsg)
 
 	// Wait a few blocks (this should be blocking)
-	n.waitBlocks()
+	err = n.waitBlocks(txNameNew)
+	if err != nil {
+		return xerrors.Errorf("Error, could not commit: %w", err)
+	}
 	// Create a name_firstupdate
+	plog.Info().Msg("Sending first update")
 	txFirstUpdate := NewNameFirstUpdateTx(n.conf.Socket.GetAddress(),
 		name,
 		salt,
 		n.conf.Socket.GetAddress(),
 		fee,
 		signature)
+
 	txFiUpMsg := &types.TxMsg{Tx: *txFirstUpdate}
 
 	transportMsgFU, err := n.conf.MessageRegistry.MarshalMessage(txFiUpMsg)
@@ -217,7 +255,13 @@ func (n *node) RegisterDomain(name string, fee uint64) error {
 	}
 
 	// Broadcast name_firstupdate
-	n.Broadcast(transportMsgFU)
+	plog.Info().Msg("Broadcasting first update")
+	err = n.Broadcast(transportMsgFU)
+
+	if err != nil {
+		plog.Err(err).Msgf("%s: error while broadcasting first update msg: %v", n.conf.Socket.GetAddress(), err)
+		return xerrors.Errorf("error:%w", err)
+	}
 
 	return nil
 }
@@ -278,14 +322,20 @@ func (n *node) ApplyTx(tx *types.Transaction) error {
 	//switch case on the tx Type
 	switch tx.Type {
 	case types.TxNameNew:
-		err := n.ProcessNameNewEntry(tx, uint64(n.GetBlockchain().LastBlock().Index))
+		err := n.ProcessNameNewEntry(tx)
 		if err != nil {
 			return xerrors.Errorf("error processing tx name_new: %w", err)
 		}
 	case types.TxNameFirstUpdate:
-		err := n.ProcessNameFirstUpdatate(tx, uint64(n.GetBlockchain().LastBlock().Index))
+		ns := getNameCoinState(n)
+		ns.mu.Lock()
+		commit := ns.commitments[hex.EncodeToString(tx.NameHash)]
+		ns.mu.Unlock()
+
+		err := n.ProcessNameFirstUpdatate(tx, commit.CommitHeight)
 
 		if err != nil {
+			plog.Err(err).Msgf("%s: error processing tx first update", n.conf.Socket.GetAddress())
 			return xerrors.Errorf("error processing tx name_firstupdate: %w", err)
 		}
 	case types.TxNameUpdate:

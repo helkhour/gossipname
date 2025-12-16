@@ -25,7 +25,7 @@ func NewDNSServer(state *DNSState, addr string) *DNSServer {
 // RUN IN A GOROUTINE
 func (s *DNSServer) Start() error {
 	if s.Addr == "" {
-		s.Addr = ":5353" // default -> all interfaces on port 5353
+		s.Addr = ":0" // default -> all interfaces on port 5353
 	}
 
 	server := &dns.Server{

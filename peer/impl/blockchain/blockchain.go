@@ -25,12 +25,14 @@ func NewGenesisBlock() *Block {
 func NewBlockchain() *Blockchain {
 	genesis := NewGenesisBlock()
 
-	return &Blockchain{ Blocks: []*Block{genesis}, }
+	return &Blockchain{Blocks: []*Block{genesis}}
 }
 
 // LastBlock returns the most recent block or nil if the chain is empty.
 func (bc *Blockchain) LastBlock() *Block {
-	if len(bc.Blocks) == 0 { return nil }
+	if len(bc.Blocks) == 0 {
+		return nil
+	}
 
 	return bc.Blocks[len(bc.Blocks)-1]
 }

@@ -62,7 +62,7 @@ type Transaction struct {
 	// Transaction type: 0: "name_new"; 1: "name_firsupdate"; 2: "name_update"
 	Type TxType
 
-	// Fee paid in tolen with the transaction
+	// Fee paid in token with the transaction
 	Fee uint64
 
 	// Fields in the transaction vary by type

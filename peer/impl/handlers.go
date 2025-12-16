@@ -507,9 +507,13 @@ func (n *node) execTxMsg(m types.Message, pkt transport.Packet) error {
 		plog.Warn().Err(err).Msg("dropping malformed tx")
 		return nil
 	}
+	err := n.ApplyTx(&txMsg.Tx)
 
-	// Enqueue for mining into a future block.
-	addPendingTx(n, &txMsg.Tx)
+	if err != nil {
+		plog.Err(err)
+		return xerrors.Errorf("Error processing tx: %w", err)
+	}
+
 	return nil
 }
 
@@ -610,7 +614,7 @@ func (n *node) handleIncomingBlock(newBlock *blockchain.Block) bool {
 			// Update NameCoin state
 			txs := extractTransactionsFromBlock(newBlock)
 			applyBlockToNameCoinState(n, uint64(newBlock.Index), txs)
-			
+
 			// Award miner reward and charge fees for incoming blocks
 			tokenState := getTokenState(n)
 			if tokenState != nil && newBlock.Miner != "" {
@@ -618,7 +622,7 @@ func (n *node) handleIncomingBlock(newBlock *blockchain.Block) bool {
 			}
 			// Note: Fees were already charged by the miner who created the block
 			// We don't re-charge them here
-			
+
 			return false
 		}
 	}
