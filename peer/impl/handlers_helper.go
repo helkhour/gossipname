@@ -111,7 +111,7 @@ func (n *node) forwardRumorsToRandomNeighbor(rumors types.RumorsMessage, exclude
 	if dst == "" {
 		return
 	}
-
+	plog.Info().Msgf("%s: sending rumor to %s", n.conf.Socket.GetAddress(), dst)
 	tmsg, err := n.conf.MessageRegistry.MarshalMessage(&rumors)
 	if err != nil {
 		plog.Warn().Msgf("forward: marshal rumors failed")

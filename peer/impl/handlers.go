@@ -42,7 +42,7 @@ func (n *node) execRumorsMessage(m types.Message, pkt transport.Packet) error {
 	if !anyExpected {
 		return nil
 	}
-
+	plog.Info().Msgf("%s: forwarding msg", n.conf.Socket.GetAddress())
 	n.forwardRumorsToRandomNeighbor(*rumorsMsg, pkt.Header.Source)
 	return nil
 }

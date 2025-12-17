@@ -174,6 +174,9 @@ func (n *node) waitBlocks(tx *types.Transaction) error {
 	// Wait for MinCommitDelay blocks to be mined (prevents frontrunning)
 	// Use polling with timeout to avoid infinite blocking
 	// Wait for commitment to be valid
+	go func() {
+		n.mineUntilFirstUpdate(tx)
+	}()
 	err := n.waitCommit(tx.NameHash)
 
 	if err != nil {

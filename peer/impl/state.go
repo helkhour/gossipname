@@ -406,9 +406,15 @@ func applyBlockToNameCoinState(n *node, blockHeight uint64, acceptedTxs []*types
 			if err := setNameNewEntry(n, tx, blockHeight); err != nil {
 				plog.Warn().Err(err).Msg("failed to apply name_new to state after mining")
 			}
-			// Notify waiter that the commit has been approved
-			commitChan := getNameNewNotifier(n, hex.EncodeToString(tx.NameHash))
-			commitChan <- tx
+
+			// Notify waiter that the commit has been approved (best-effort)
+			if commitChan := getNameNewNotifier(n, hex.EncodeToString(tx.NameHash)); commitChan != nil {
+				select {
+				case commitChan <- tx:
+				default:
+					// no listener / buffer full: ignore
+				}
+			}
 
 		case types.TxNameFirstUpdate:
 			if err := setNameFirstUpdateEntry(n, tx, blockHeight); err != nil {

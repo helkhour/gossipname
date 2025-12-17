@@ -128,9 +128,6 @@ func (n *node) ProcessNameNewEntry(tx *types.Transaction) error {
 
 	addPendingTx(n, tx)
 
-	go func() {
-		n.mineUntilFirstUpdate(tx)
-	}()
 	//err = setNameNewEntry(n, tx, commitHeight)
 	return err
 }
@@ -153,13 +150,15 @@ func (n *node) ProcessNameFirstUpdatate(tx *types.Transaction, registerHeight ui
 	plog.Info().Msgf("%s: getting notifiers", n.conf.Socket.GetAddress())
 
 	updateNotifier := getfUpdateNotifier(n, hex.EncodeToString(tx.NameHash))
-	if updateNotifier == nil {
-		plog.Info().Msgf("%s: error getting notifier", n.conf.Socket.GetAddress())
-		return xerrors.Errorf("%s: error getting notifier", n.conf.Socket.GetAddress())
+
+	if updateNotifier != nil {
+		select {
+		case updateNotifier <- tx:
+		default:
+		}
 	}
 	plog.Info().Msgf("%s: notifying notifiers", n.conf.Socket.GetAddress())
 
-	updateNotifier <- tx
 	// Updates the domain name entry ( should be done once the block is mined)
 	//err = setNameFirstUpdateEntry(n, tx, registerHeight)
 	//if err != nil {
@@ -329,9 +328,13 @@ func (n *node) ApplyTx(tx *types.Transaction) error {
 	case types.TxNameFirstUpdate:
 		ns := getNameCoinState(n)
 		ns.mu.Lock()
-		commit := ns.commitments[hex.EncodeToString(tx.NameHash)]
+		commit, ok := ns.commitments[hex.EncodeToString(tx.NameHash)]
 		ns.mu.Unlock()
 
+		if !ok || commit == nil {
+			return xerrors.Errorf("firstupdate: missing commitment for %s", hex.EncodeToString(tx.NameHash))
+		}
+		plog.Info().Msgf("%s: processing first update", n.conf.Socket.GetAddress())
 		err := n.ProcessNameFirstUpdatate(tx, commit.CommitHeight)
 
 		if err != nil {
