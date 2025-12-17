@@ -68,6 +68,7 @@ func (n *node) mineUntilFirstUpdate(tx *types.Transaction) {
 			plog.Info().Msgf("%s: mining empty block", n.conf.Socket.GetAddress())
 
 			blk := n.GetBlockchain().AddBlockWithMiner(nil, n.conf.Socket.GetAddress())
+			plog.Info().Msgf("%s: broadcasting empty block for consensus", n.conf.Socket.GetAddress())
 			n.broadcastBlock(blk)
 		}
 	}
@@ -174,10 +175,12 @@ func (n *node) waitBlocks(tx *types.Transaction) error {
 	// Wait for MinCommitDelay blocks to be mined (prevents frontrunning)
 	// Use polling with timeout to avoid infinite blocking
 	// Wait for commitment to be valid
+
+	err := n.waitCommit(tx.NameHash)
+
 	go func() {
 		n.mineUntilFirstUpdate(tx)
 	}()
-	err := n.waitCommit(tx.NameHash)
 
 	if err != nil {
 		plog.Err(err).Msg("Commit was not validated")
