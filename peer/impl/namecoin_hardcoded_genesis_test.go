@@ -168,3 +168,6 @@ func TestNameCoin_HardcodedGenesisWorks(t *testing.T) {
 }
 
 
+
+
+

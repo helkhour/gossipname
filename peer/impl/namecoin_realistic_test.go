@@ -34,7 +34,7 @@ func waitForSync(t *testing.T, peers []*node, targetLength int, timeout time.Dur
 			}
 		}
 	}
-	
+
 	// Log final state even if not fully synced
 	for i, peer := range peers {
 		t.Logf("Peer %d: blockchain length = %d", i, peer.GetBlockchain().Length())
@@ -175,7 +175,7 @@ func TestNameCoin_RealisticMultiPeer(t *testing.T) {
 		currentHeight := alice.GetBlockchain().LastBlock().Index
 		blocksFromCommit := currentHeight - commitBlockHeight
 		t.Logf("Blocks since commitment: %d (need %d)", blocksFromCommit, types.MinCommitDelay)
-		
+
 		require.GreaterOrEqual(t, blocksFromCommit, int(types.MinCommitDelay),
 			"Should have mined at least MinCommitDelay blocks")
 
@@ -459,7 +459,7 @@ func TestNameCoin_UpdateWithoutCommit(t *testing.T) {
 	// Should not mine (transaction invalid)
 	n.MinePendingBlock()
 	// Block might be nil or have no transactions
-	
+
 	// Domain should not exist
 	dns := n.getDNSState()
 	_, found := dns.Lookup(domain)
@@ -499,4 +499,3 @@ func TestNameCoin_FirstUpdateWithoutCommit(t *testing.T) {
 
 	t.Log("✅ name_firstupdate correctly rejected without prior name_new")
 }
-
