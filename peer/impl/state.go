@@ -176,7 +176,9 @@ type NameCoinState struct {
 	commitments map[string]*nameCommitEntry
 
 	// Registered domains: domain name -> record
-	domains map[string]*domainEntry
+	domains         map[string]*domainEntry
+	nameNewNotifier map[string]chan *types.Transaction
+	fUpdateNotifier map[string]chan *types.Transaction
 }
 
 type pendingTxState struct {
@@ -184,6 +186,53 @@ type pendingTxState struct {
 	txs []*types.Transaction
 }
 
+func setNameNewNotifier(n *node, hash string, nameNewNot chan *types.Transaction) {
+	ns := getNameCoinState(n)
+	ns.mu.Lock()
+	defer ns.mu.Unlock()
+
+	ns.nameNewNotifier[hash] = nameNewNot
+
+}
+func getNameNewNotifier(n *node, hash string) chan *types.Transaction {
+	ns := getNameCoinState(n)
+	ns.mu.Lock()
+	defer ns.mu.Unlock()
+
+	return ns.nameNewNotifier[hash]
+}
+func deleteNameNewNotifier(n *node, hash string) {
+	ns := getNameCoinState(n)
+	ns.mu.Lock()
+	defer ns.mu.Unlock()
+
+	delete(ns.nameNewNotifier, hash)
+
+}
+
+func setfUpdateNotifier(n *node, hash string, fUpdateNot chan *types.Transaction) {
+	ns := getNameCoinState(n)
+	ns.mu.Lock()
+	defer ns.mu.Unlock()
+
+	ns.fUpdateNotifier[hash] = fUpdateNot
+
+}
+func getfUpdateNotifier(n *node, hash string) chan *types.Transaction {
+	ns := getNameCoinState(n)
+	ns.mu.Lock()
+	defer ns.mu.Unlock()
+
+	return ns.fUpdateNotifier[hash]
+}
+func deletefUpdateNotifier(n *node, hash string) {
+	ns := getNameCoinState(n)
+	ns.mu.Lock()
+	defer ns.mu.Unlock()
+
+	delete(ns.fUpdateNotifier, hash)
+
+}
 func getPendingTxState(n *node) *pendingTxState {
 	if v, ok := peerPendingTx.Load(n); ok {
 		return v.(*pendingTxState)
@@ -214,8 +263,10 @@ func getNameCoinState(n *node) *NameCoinState {
 	}
 
 	ns := &NameCoinState{
-		commitments: make(map[string]*nameCommitEntry),
-		domains:     make(map[string]*domainEntry),
+		commitments:     make(map[string]*nameCommitEntry),
+		domains:         make(map[string]*domainEntry),
+		fUpdateNotifier: make(map[string]chan *types.Transaction),
+		nameNewNotifier: make(map[string]chan *types.Transaction),
 	}
 
 	if v, loaded := peerNameCoin.LoadOrStore(n, ns); loaded {
@@ -294,7 +345,7 @@ type chainSyncRequest struct {
 }
 
 type chainSyncState struct {
-	mu             sync.Mutex
+	mu              sync.Mutex
 	pendingRequests map[string]*chainSyncRequest
 }
 
@@ -319,7 +370,7 @@ func getTokenState(n *node) *TokenState {
 	}
 
 	ts := NewTokenState()
-	
+
 	// Bootstrap: give the peer initial tokens (5 tokens)
 	if n.conf.Socket != nil {
 		addr := n.conf.Socket.GetAddress()
@@ -354,6 +405,15 @@ func applyBlockToNameCoinState(n *node, blockHeight uint64, acceptedTxs []*types
 		case types.TxNameNew:
 			if err := setNameNewEntry(n, tx, blockHeight); err != nil {
 				plog.Warn().Err(err).Msg("failed to apply name_new to state after mining")
+			}
+
+			// Notify waiter that the commit has been approved (best-effort)
+			if commitChan := getNameNewNotifier(n, hex.EncodeToString(tx.NameHash)); commitChan != nil {
+				select {
+				case commitChan <- tx:
+				default:
+					// no listener / buffer full: ignore
+				}
 			}
 
 		case types.TxNameFirstUpdate:

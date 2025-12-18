@@ -43,7 +43,7 @@ func (n *node) execRumorsMessage(m types.Message, pkt transport.Packet) error {
 	if !anyExpected {
 		return nil
 	}
-
+	plog.Info().Msgf("%s: forwarding msg", n.conf.Socket.GetAddress())
 	n.forwardRumorsToRandomNeighbor(*rumorsMsg, pkt.Header.Source)
 	return nil
 }
@@ -508,9 +508,13 @@ func (n *node) execTxMsg(m types.Message, pkt transport.Packet) error {
 		plog.Warn().Err(err).Msg("dropping malformed tx")
 		return nil
 	}
+	err := n.ApplyTx(&txMsg.Tx)
 
-	// Enqueue for mining into a future block.
-	addPendingTx(n, &txMsg.Tx)
+	if err != nil {
+		plog.Err(err)
+		return xerrors.Errorf("Error processing tx: %w", err)
+	}
+
 	return nil
 }
 

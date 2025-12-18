@@ -3,10 +3,11 @@ package impl
 import (
 	"errors"
 	"fmt"
+	"time"
+
 	"go.dedis.ch/cs438/transport"
 	"go.dedis.ch/cs438/types"
 	"golang.org/x/xerrors"
-	"time"
 )
 
 // Start implements peer.Service
@@ -45,7 +46,7 @@ func (n *node) Start() error {
 		go n.sendHeartbeatOnce()
 		go n.heartbeatLoop(stop, n.conf.HeartbeatInterval)
 	}
-	n.StartDNS(":5353")
+	n.StartDNS(":0")
 
 	go n.miningLoop(stop, 5*time.Second)
 

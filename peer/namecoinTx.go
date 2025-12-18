@@ -9,7 +9,7 @@ type NameCoinTX interface {
 	ValidateStateTx(tx *types.Transaction, height uint64) error // Validate that the transaction is valid regarding the blockchain state
 
 	//Processing of the transactions
-	ProcessNameNewEntry(tx *types.Transaction, commitHeight uint64) error          // for now in API for testing purposes
+	ProcessNameNewEntry(tx *types.Transaction) error                               // for now in API for testing purposes
 	ProcessNameFirstUpdatate(tx *types.Transaction, registeredHeight uint64) error // for now in API for testing purposes
 	ProcessNameUpdate(tx *types.Transaction) error                                 // for now in API for testing purposes
 	ApplyTx(tx *types.Transaction) error                                           // Apply the transaction to namecoin state

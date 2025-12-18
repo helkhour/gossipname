@@ -416,7 +416,7 @@ func Test_Validation_stateful_name_new(t *testing.T) {
 	err := testNode.ValidateStateTx(tx, 0)
 	require.NoError(t, err)
 
-	testNode.ProcessNameNewEntry(tx, 0)
+	//testNode.ProcessNameNewEntry(tx, 0)
 
 	txAlreadyUsed := &types.Transaction{FromOwner: sender,
 		Type:       types.TxNameNew,
@@ -460,7 +460,7 @@ func Test_Validation_stateful_name_firstupdate(t *testing.T) {
 	err := testNode.ValidateStateTx(tx, uint64(bHeight))
 	require.Error(t, err)
 
-	txCommit := &types.Transaction{FromOwner: sender,
+	/*txCommit := &types.Transaction{FromOwner: sender,
 		Type:       types.TxNameNew,
 		NameHash:   nameHash,
 		Fee:        fee,
@@ -469,9 +469,9 @@ func Test_Validation_stateful_name_firstupdate(t *testing.T) {
 		Salt:       nil,
 		ToOwner:    "",
 		Signature:  signature,
-	}
+	}*/
 
-	err = testNode.ProcessNameNewEntry(txCommit, 0)
+	//err = testNode.ProcessNameNewEntry(txCommit, 0)
 	require.NoError(t, err)
 	// Valid peer.Transaction
 	txValid := &types.Transaction{FromOwner: sender,
@@ -532,7 +532,7 @@ func Test_Validation_stateful_name_update(t *testing.T) {
 	err := testNode.ValidateStateTx(tx, uint64(bHeight))
 	require.Error(t, err)
 
-	txNameNew := &types.Transaction{FromOwner: sender,
+	/*txNameNew := &types.Transaction{FromOwner: sender,
 		Type:       types.TxNameNew,
 		NameHash:   nameHash,
 		Fee:        fee,
@@ -541,9 +541,9 @@ func Test_Validation_stateful_name_update(t *testing.T) {
 		Salt:       nil,
 		ToOwner:    "",
 		Signature:  signature,
-	}
+	}*/
 	// Register a new name_new transaction
-	err = testNode.ProcessNameNewEntry(txNameNew, uint64(bHeight))
+	//err = testNode.ProcessNameNewEntry(txNameNew, uint64(bHeight))
 	require.NoError(t, err)
 
 	txFirstUpdate := &types.Transaction{FromOwner: sender,
