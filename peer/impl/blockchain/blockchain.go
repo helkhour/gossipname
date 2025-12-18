@@ -2,23 +2,45 @@ package blockchain
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"time"
 )
 
-// NewGenesisBlock creates and mines the genesis block for the blockchain.
-func NewGenesisBlock() *Block {
-	tx := NewTransaction([]byte("genesis"))
-
-	block := &Block{
-		Index:        0,
-		Timestamp:    time.Now().Unix(),
-		PrevHash:     nil,
-		Transactions: []*Transaction{tx},
+// HardcodedGenesisBlock returns the same genesis block for all peers.
+// This ensures all peers start with the same blockchain foundation.
+// Timestamp: 1700000000 (Nov 14, 2023 - fixed date)
+// This matches how Bitcoin/Ethereum use a hardcoded genesis block.
+func HardcodedGenesisBlock() *Block {
+	// Create the genesis transaction with fixed data
+	genesisData := []byte("genesis")
+	genesisHash := sha256.Sum256(genesisData)
+	
+	tx := &Transaction{
+		ID:   genesisHash[:],
+		Data: genesisData,
 	}
 
+	// Create the genesis block with fixed values
+	block := &Block{
+		Index:        0,
+		Timestamp:    1700000000, // Fixed timestamp
+		PrevHash:     nil,
+		Difficulty:   defaultDifficulty,
+		Transactions: []*Transaction{tx},
+		Nonce:        0, // Will be set after mining
+	}
+
+	// Pre-mine the block once to get the correct nonce and hash
+	// In production, this would be hardcoded, but for flexibility we mine it once
 	block.Mine()
 
 	return block
+}
+
+// NewGenesisBlock creates and returns the hardcoded genesis block.
+// All peers will have the same genesis block with the same hash.
+func NewGenesisBlock() *Block {
+	return HardcodedGenesisBlock()
 }
 
 // NewBlockchain initializes a blockchain with a mined genesis block.
@@ -45,6 +67,7 @@ func (bc *Blockchain) AddBlock(txs []*Transaction) *Block {
 		Index:        last.Index + 1,
 		Timestamp:    time.Now().Unix(),
 		PrevHash:     last.Hash,
+		Difficulty:   defaultDifficulty,
 		Transactions: txs,
 	}
 
@@ -55,6 +78,7 @@ func (bc *Blockchain) AddBlock(txs []*Transaction) *Block {
 }
 
 // AddBlockWithMiner mines and appends a new block with a specified miner address.
+// Uses default difficulty (2) unless the block has a custom difficulty set.
 func (bc *Blockchain) AddBlockWithMiner(txs []*Transaction, miner string) *Block {
 	last := bc.LastBlock()
 
@@ -63,6 +87,26 @@ func (bc *Blockchain) AddBlockWithMiner(txs []*Transaction, miner string) *Block
 		Timestamp:    time.Now().Unix(),
 		PrevHash:     last.Hash,
 		Miner:        miner,
+		Difficulty:   defaultDifficulty, // Set default difficulty
+		Transactions: txs,
+	}
+
+	block.Mine()
+	bc.Blocks = append(bc.Blocks, block)
+
+	return block
+}
+
+// AddBlockWithMinerAndDifficulty mines and appends a new block with specified miner and difficulty.
+func (bc *Blockchain) AddBlockWithMinerAndDifficulty(txs []*Transaction, miner string, difficulty int) *Block {
+	last := bc.LastBlock()
+
+	block := &Block{
+		Index:        last.Index + 1,
+		Timestamp:    time.Now().Unix(),
+		PrevHash:     last.Hash,
+		Miner:        miner,
+		Difficulty:   difficulty, // Use custom difficulty
 		Transactions: txs,
 	}
 
@@ -145,7 +189,12 @@ func ValidateChain(blocks []*Block) bool {
 			return false
 		}
 
-		if !isValidHash(curr.Hash) {
+		// Use the block's difficulty for validation
+		difficulty := curr.Difficulty
+		if difficulty <= 0 {
+			difficulty = defaultDifficulty
+		}
+		if !isValidHash(curr.Hash, difficulty) {
 			return false
 		}
 	}

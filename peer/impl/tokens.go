@@ -179,6 +179,41 @@ func (ts *TokenState) UpdateFromBlockchain(chain *blockchain.Blockchain) {
 	ts.balances = make(map[string]uint64)
 	ts.mu.Unlock()
 
+	// Step 1: Collect all unique addresses that appear in the blockchain
+	// (as miners or transaction owners) and bootstrap them with initial tokens
+	uniqueAddrs := make(map[string]bool)
+	
+	for _, block := range chain.Blocks {
+		if block == nil {
+			continue
+		}
+
+		// Add miner address
+		miner := getBlockMiner(block)
+		if miner != "" {
+			uniqueAddrs[miner] = true
+		}
+
+		// Add transaction owner addresses
+		for _, tx := range block.Transactions {
+			if tx == nil {
+				continue
+			}
+			owner := extractTxOwner(tx)
+			if owner != "" {
+				uniqueAddrs[owner] = true
+			}
+		}
+	}
+
+	// Bootstrap all unique addresses with initial 5 tokens
+	ts.mu.Lock()
+	for addr := range uniqueAddrs {
+		ts.balances[addr] = 5
+	}
+	ts.mu.Unlock()
+
+	// Step 2: Apply all blocks to update balances
 	for _, block := range chain.Blocks {
 		if block == nil {
 			continue
@@ -187,6 +222,7 @@ func (ts *TokenState) UpdateFromBlockchain(chain *blockchain.Blockchain) {
 		miner := getBlockMiner(block)
 		var minerFees uint64
 
+		// Charge fees for each transaction
 		for _, tx := range block.Transactions {
 			if tx == nil {
 				continue
@@ -195,7 +231,6 @@ func (ts *TokenState) UpdateFromBlockchain(chain *blockchain.Blockchain) {
 			txType := extractTxType(tx)
 			owner := extractTxOwner(tx)
 
-			// Skip transactions without owner info
 			if owner == "" {
 				continue
 			}
@@ -209,6 +244,7 @@ func (ts *TokenState) UpdateFromBlockchain(chain *blockchain.Blockchain) {
 			ts.mu.Unlock()
 		}
 
+		// Award miner reward and fees
 		if miner != "" {
 			ts.mu.Lock()
 			ts.creditLocked(miner, ts.RewardPerBlock)
