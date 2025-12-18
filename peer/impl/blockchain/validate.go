@@ -19,7 +19,12 @@ func (bc *Blockchain) IsValid() bool {
 
 		if !bytes.Equal(computed, hashField) { return false }
 
-		if !isValidHash(hashField) { return false }
+		// Use the block's difficulty for validation
+		difficulty := curr.Difficulty
+		if difficulty <= 0 {
+			difficulty = defaultDifficulty
+		}
+		if !isValidHash(hashField, difficulty) { return false }
 	}
 
 	return true

@@ -10,6 +10,7 @@ func TestMineSetsValidHash(t *testing.T) {
 		Index:        1,
 		Timestamp:    1700000000,
 		PrevHash:     []byte("prev"),
+		Difficulty:   2, // Set difficulty
 		Transactions: []*Transaction{tx},
 	}
 
@@ -19,8 +20,8 @@ func TestMineSetsValidHash(t *testing.T) {
 		t.Fatalf("expected mined block to have a hash")
 	}
 
-	if !isValidHash(block.Hash) {
-		t.Fatalf("expected mined hash to satisfy difficulty, got %x", block.Hash)
+	if !isValidHash(block.Hash, block.Difficulty) {
+		t.Fatalf("expected mined hash to satisfy difficulty %d, got %x", block.Difficulty, block.Hash)
 	}
 }
 
@@ -33,6 +34,7 @@ func TestMineChangesNonce(t *testing.T) {
 		Timestamp:    1700001234,
 		PrevHash:     []byte("prev-hash"),
 		Nonce:        0,
+		Difficulty:   2, // Set difficulty
 		Transactions: []*Transaction{tx},
 	}
 

@@ -1,7 +1,8 @@
 package impl
 
 import (
-"time"
+	"fmt"
+	"time"
 
 	"go.dedis.ch/cs438/peer"
 	"go.dedis.ch/cs438/peer/impl/blockchain"
@@ -75,6 +76,23 @@ func (n *node) MineBlock(txs []*blockchain.Transaction) *blockchain.Block {
 	return blk
 }
 
+// MineBlockWithDifficulty appends a block with custom difficulty and updates the DNS view.
+func (n *node) MineBlockWithDifficulty(txs []*blockchain.Transaction, difficulty int) *blockchain.Block {
+	// Get miner address
+	minerAddr := ""
+	if n.conf.Socket != nil {
+		minerAddr = n.conf.Socket.GetAddress()
+	}
+	
+	blk := n.GetBlockchain().AddBlockWithMinerAndDifficulty(txs, minerAddr, difficulty)
+	if n.dnsState != nil {
+		n.dnsState.ApplyBlock(blk) // incremental update
+	}
+	// Broadcast the new block to neighbors for longest chain consensus
+	n.broadcastBlock(blk)
+	return blk
+}
+
 // broadcastBlock broadcasts a newly mined block to all neighbors
 func (n *node) broadcastBlock(blk *blockchain.Block) {
 	if blk == nil {
@@ -95,6 +113,16 @@ func (n *node) broadcastBlock(blk *blockchain.Block) {
 	}
 
 	// Broadcast to all neighbors
+	myAddr := ""
+	if n.conf.Socket != nil {
+		myAddr = n.conf.Socket.GetAddress()
+	}
+	plog.Debug().
+		Str("peer", myAddr).
+		Int("height", blk.Index).
+		Str("hash", fmt.Sprintf("%x", blk.Hash[:8])).
+		Str("miner", blk.Miner).
+		Msg("📡 broadcasting block to neighbors")
 	n.Broadcast(msg)
 }
 
@@ -154,11 +182,24 @@ func (n *node) rebuildStateFromBlockchain(bc *blockchain.Blockchain) {
 		}
 	}
 
-	// Rebuild token state
-	// Note: TokenState is not stored per-node in state.go like other states
-	// If you have a TokenState instance, update it here
-	// For now, we'll skip token state rebuild as it's not stored per-node
-	// If needed, you can add TokenState to state.go similar to NameCoinState
+	// Rebuild token state from the new blockchain
+	tokenState := getTokenState(n)
+	if tokenState != nil {
+		tokenState.UpdateFromBlockchain(bc)
+		
+		// Ensure this peer has at least initial bootstrap tokens
+		// (in case the peer doesn't appear in the blockchain yet)
+		myAddr := n.conf.Socket.GetAddress()
+		if myAddr != "" {
+			tokenState.mu.Lock()
+			if tokenState.balances[myAddr] == 0 {
+				tokenState.balances[myAddr] = 5 // Bootstrap tokens
+			}
+			tokenState.mu.Unlock()
+		}
+		
+		plog.Debug().Msg("rebuilt token state from blockchain after reorg")
+	}
 
 	plog.Info().
 		Int("blocks", len(bc.Blocks)).
