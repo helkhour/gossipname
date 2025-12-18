@@ -236,3 +236,17 @@ func (ds *DNSState) Lookup(domain string) (DNSRecord, bool) {
 func (ds *DNSState) isExpired(rec DNSRecord, currentHeight int) bool {
 	return currentHeight >= rec.ExpiresAt
 }
+
+// GetAllRecords returns all non-expired DNS records
+func (ds *DNSState) GetAllRecords() map[string]DNSRecord {
+	ds.mu.RLock()
+	defer ds.mu.RUnlock()
+	
+	result := make(map[string]DNSRecord)
+	for name, rec := range ds.records {
+		if !ds.isExpired(rec, ds.currentHeight) {
+			result[name] = rec
+		}
+	}
+	return result
+}

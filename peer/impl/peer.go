@@ -35,21 +35,19 @@ func (n *node) GetBlockchain() *blockchain.Blockchain {
 	return n.bc
 }
 
-
 func (n *node) StartDNS(addr string) {
-    // Build DNS state from the blockchain
-    state := n.getDNSState()
-    if n.dnsServer == nil {
-        n.dnsServer = dns.NewDNSServer(state, addr)
-    }
+	// Build DNS state from the blockchain
+	state := n.getDNSState()
+	if n.dnsServer == nil {
+		n.dnsServer = dns.NewDNSServer(state, addr)
+	}
 
-    go func() {
-        if err := n.dnsServer.Start(); err != nil {
-            plog.Warn().Msgf("DNS server error: %v", err)
-        }
-    }()
+	go func() {
+		if err := n.dnsServer.Start(); err != nil {
+			plog.Warn().Msgf("DNS server error: %v", err)
+		}
+	}()
 }
-
 
 // Lazily build DNSState from the current chain.
 func (n *node) getDNSState() *dns.DNSState {
@@ -66,7 +64,7 @@ func (n *node) MineBlock(txs []*blockchain.Transaction) *blockchain.Block {
 	if n.conf.Socket != nil {
 		minerAddr = n.conf.Socket.GetAddress()
 	}
-	
+
 	blk := n.GetBlockchain().AddBlockWithMiner(txs, minerAddr)
 	if n.dnsState != nil {
 		n.dnsState.ApplyBlock(blk) // incremental update
@@ -83,7 +81,7 @@ func (n *node) MineBlockWithDifficulty(txs []*blockchain.Transaction, difficulty
 	if n.conf.Socket != nil {
 		minerAddr = n.conf.Socket.GetAddress()
 	}
-	
+
 	blk := n.GetBlockchain().AddBlockWithMinerAndDifficulty(txs, minerAddr, difficulty)
 	if n.dnsState != nil {
 		n.dnsState.ApplyBlock(blk) // incremental update
@@ -186,7 +184,7 @@ func (n *node) rebuildStateFromBlockchain(bc *blockchain.Blockchain) {
 	tokenState := getTokenState(n)
 	if tokenState != nil {
 		tokenState.UpdateFromBlockchain(bc)
-		
+
 		// Ensure this peer has at least initial bootstrap tokens
 		// (in case the peer doesn't appear in the blockchain yet)
 		myAddr := n.conf.Socket.GetAddress()
@@ -197,7 +195,7 @@ func (n *node) rebuildStateFromBlockchain(bc *blockchain.Blockchain) {
 			}
 			tokenState.mu.Unlock()
 		}
-		
+
 		plog.Debug().Msg("rebuilt token state from blockchain after reorg")
 	}
 

@@ -200,3 +200,6 @@ func TestNameCoin_ThreePeerSimple(t *testing.T) {
 
 
 
+
+
+
