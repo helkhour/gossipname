@@ -124,7 +124,7 @@ The blockchain store is append-only and indexed by `storage.LastBlockKey`; block
 Use the following checklist when introducing new behavior:
 
 1. **Message types:**
-   * Define the message struct under `go.dedis.ch/cs438/types` (outside of this folder) and register its callback in `registerCallbacks`.
+   * Define the message struct under the project's `types` package (outside of this folder) and register its callback in `registerCallbacks`.
    * Implement the handler in `handlers.go` and keep it minimal; any complex protocol logic belongs in `handlers_helper.go` (or a new helper file) to keep handlers readable.
 2. **Shared state:**
    * Add a new `sync.Map` at the top of `state.go` along with typed state structs and `getXState` helpers.
@@ -141,4 +141,3 @@ Use the following checklist when introducing new behavior:
    * Reuse the dedup patterns (`markDRQIfNew`, `markSRQIfNew`) when creating new flooding protocols to prevent message storms.
 
 Following these conventions keeps the implementation coherent: handlers stay lightweight, helpers encapsulate protocol invariants, and global state remains easy to audit.
-

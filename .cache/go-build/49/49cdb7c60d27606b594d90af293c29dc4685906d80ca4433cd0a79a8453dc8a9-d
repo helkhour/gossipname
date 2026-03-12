@@ -1,0 +1,4 @@
+./block.go
+./blockchain.go
+./pow.go
+./validate.go

@@ -1,0 +1,5 @@
+./datasharing.go
+./messaging.go
+./namecoinTx.go
+./peer.go
+./service.go

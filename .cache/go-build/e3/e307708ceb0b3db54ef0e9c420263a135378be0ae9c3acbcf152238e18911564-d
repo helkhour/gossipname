@@ -1,0 +1,9 @@
+./consensus.go
+./consensus_def.go
+./datasharing.go
+./datasharing_def.go
+./message.go
+./messaging.go
+./messaging_def.go
+./namecointx.go
+./namecointx_def.go

@@ -7,18 +7,16 @@ Peerster system. Note that we use the terms "peer", "node", "gossiper", and
 
 ## Architecture
 
-A peer is defined by a combination of interfaces, which will be added
-incrementally to augment the set of features throughout homeworks. We define a
-`Peer` interface in `/peer/peer.go` that is composed of multiple interfaces
-defined in the same folder. As homeworks progress, we augment the `Peer`
-interface with new additions.
+A peer is defined by a combination of interfaces, which can be extended
+incrementally as new features are added. We define a `Peer` interface in
+`/peer/peer.go` that is composed of multiple interfaces defined in the same
+folder.
 
-The following stack diagram pictures the architecture of the system at the end
-of the course. This diagram provides the big picture of the system, which can
-help in understanding the expectations. However, it is not required, nor even
-expected, to understand it until the last homework. Furthermore, it only
-represents one of the possible architecture. Every implementation can use its
-own architecture, as long as it implements correctly the Peer interface.
+The following stack diagram pictures the architecture of the system. This
+diagram provides the big picture of the system, which can help in understanding
+the expectations. However, it only represents one possible architecture. Every
+implementation can use its own architecture, as long as it correctly implements
+the `Peer` interface.
 
 ```
 ┌──────┐  ┌───────────┬───────────┬───────────────────┐
@@ -56,7 +54,7 @@ function to send/receive message. We talk more about those later.
 
 ## File organization
 
-Emoji points to locations of particular interest for students.
+Emoji points to locations of particular interest for contributors.
 
 ```
 ├─docs               Documentation
@@ -95,11 +93,10 @@ A peer is not responsible for managing its connection from/to the other peers.
 For that purpose, the peer receives a `transport.Socket` object as an input
 argument, which precisely serves that purpose.
 
-The socket object is defined in `/transport/transport.go`. A peer uses it to receive
-and send data to/from other peers. The first job of HW0 is to provide a
-socket implementation based on UDP. There is a provided socket implementation
-using go channels in `/transport/channel/`. This implementation is used in some
-tests.
+The socket object is defined in `/transport/transport.go`. A peer uses it to
+receive and send data to/from other peers. A key step is to provide a socket
+implementation based on UDP. There is a provided socket implementation using go
+channels in `/transport/channel/`. This implementation is used in some tests.
 
 You'll remark that `Send()` and `Recv()` both have timeouts. Those timeouts can
 be used to periodically (for example every second) unblock send/recv operations
@@ -205,12 +202,11 @@ registry is provided as input argument to a peer and is defined in
 `/registry/registry.go`.
 
 When you create your gossiper, you must call `RegisterMessageCallback` for all
-types of different (`types.Message`) messages you can receive. Each homework
-will tell you the new messages to include. The `Exec` argument is a function
-that is part of your peer implementation. When you receive a packet from the
-socket, you must call `ProcessPacket` with the packet received, which will call
-the callback registered with `RegisterMessageCallback` for that message. Here is
-an example:
+types of different (`types.Message`) messages you can receive. The `Exec`
+argument is a function that is part of your peer implementation. When you
+receive a packet from the socket, you must call `ProcessPacket` with the packet
+received, which will call the callback registered with
+`RegisterMessageCallback` for that message. Here is an example:
 
 ```go
 // The handler. This function will be called when a chat message is received.
@@ -287,8 +283,8 @@ CLI                   HTTP node          REST API
 `/internal/binnode` contains the implementation of a peer that uses an http
 binary (`/gui/gui.go`). The binnode starts an http node and wraps the peer
 functionalities with HTTP requests. This binary node is used in integration
-tests to mix the student's implementation with some reference implementations
-and check the interoperability.
+tests to mix a local implementation with some reference implementations and
+check interoperability.
 
 ```
  Binnode           CLI binary          HTTP node

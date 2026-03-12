@@ -1,0 +1,8 @@
+./unit.go
+./HW0_test.go
+./HW1_test.go
+./HW2_test.go
+./HW3_test.go
+./chain_sync_test.go
+./longest_chain_test.go
+./tokens_test.go

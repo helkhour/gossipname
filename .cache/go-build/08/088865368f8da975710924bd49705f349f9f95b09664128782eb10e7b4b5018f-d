@@ -1,0 +1,9 @@
+./block.go
+./blockchain.go
+./pow.go
+./validate.go
+./block_test.go
+./blockchain_test.go
+./longest_chain_test.go
+./pow_test.go
+./validate_test.go

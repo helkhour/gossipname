@@ -1,0 +1,4 @@
+./namecoin_integration_test.go
+./namecoin_simple_integration_test.go
+./token_integration_test.go
+./tx_test.go
